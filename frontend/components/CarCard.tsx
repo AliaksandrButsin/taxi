@@ -3,11 +3,8 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import RequestButton from "@/components/RequestButton";
-import {
-  photoAngles,
-  type CarDetail,
-  type Review,
-} from "@/lib/cars";
+import { getCar, getCarReviews } from "@/lib/catalog-api";
+import { photoAngles, type CarDetail, type Review } from "@/lib/cars";
 
 type LoadState = "loading" | "ready" | "missing" | "error";
 
@@ -18,34 +15,23 @@ export default function CarCard({ id }: { id: string }) {
 
   useEffect(() => {
     let cancelled = false;
-    Promise.all([
-      fetch(`/api/cars/${id}`),
-      fetch(`/api/cars/${id}/reviews`),
-    ])
-      .then(async ([carResponse, reviewResponse]) => {
-        if (carResponse.status === 404) {
-          return { missing: true as const };
-        }
-        if (!carResponse.ok || !reviewResponse.ok) {
-          throw new Error("car request failed");
-        }
-        const carPayload = (await carResponse.json()) as CarDetail;
-        const reviewPayload = (await reviewResponse.json()) as {
-          reviews: Review[];
-        };
-        return { missing: false as const, car: carPayload, reviews: reviewPayload.reviews };
-      })
-      .then((result) => {
+    getCar(id)
+      .then((car) => {
         if (cancelled) {
-          return;
+          return null;
         }
-        if (result.missing) {
+        if (!car) {
           setStatus("missing");
-          return;
+          return null;
         }
-        setCar(result.car);
-        setReviews(result.reviews);
-        setStatus("ready");
+        return getCarReviews(id).then((reviews) => {
+          if (cancelled) {
+            return;
+          }
+          setCar(car);
+          setReviews(reviews);
+          setStatus("ready");
+        });
       })
       .catch(() => {
         if (!cancelled) {

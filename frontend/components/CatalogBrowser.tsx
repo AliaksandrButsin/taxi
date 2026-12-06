@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
+import { getCatalogCars } from "@/lib/catalog-api";
 import { carClasses, type CarClass, type CatalogCar } from "@/lib/cars";
 
 type LoadState = "loading" | "ready" | "error";
@@ -15,16 +16,10 @@ export default function CatalogBrowser() {
 
   useEffect(() => {
     let cancelled = false;
-    fetch("/api/cars")
-      .then((response) => {
-        if (!response.ok) {
-          throw new Error("catalog request failed");
-        }
-        return response.json() as Promise<{ cars: CatalogCar[] }>;
-      })
-      .then((payload) => {
+    getCatalogCars()
+      .then((loaded) => {
         if (!cancelled) {
-          setCars(payload.cars);
+          setCars(loaded);
           setStatus("ready");
         }
       })
