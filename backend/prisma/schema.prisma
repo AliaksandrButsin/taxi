@@ -1,6 +1,6 @@
 // Supabase Postgres for the portal. The in-memory modules still run the app.
 // Generate the client with: npm run db:generate
-// DATABASE_URL points at db.<project>.supabase.co.
+// DATABASE_URL is the transaction pooler (6543). DIRECT_URL is the session pooler (5432).
 
 generator client {
   provider = "prisma-client-js"
@@ -9,7 +9,7 @@ generator client {
 datasource db {
   provider  = "postgresql"
   url       = env("DATABASE_URL")
-  directUrl = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
 }
 
 enum UserKind {
@@ -46,7 +46,7 @@ model User {
 /// One owner, many cars. Class, certificate, and QR come from an inspection.
 model Car {
   id                           String    @id @default(cuid())
-  ownerId                      String
+  ownerId                      String    @db.Uuid
   owner                        User      @relation(fields: [ownerId], references: [id])
   make                         String
   model                        String
@@ -80,7 +80,7 @@ model Inspection {
   carId          String
   car            Car      @relation(fields: [carId], references: [id])
   stationAddress String
-  serviceUserId  String?
+  serviceUserId  String?  @db.Uuid
   serviceUser    User?    @relation(fields: [serviceUserId], references: [id])
   assignedClass  CarClass
   certificateId  String   @unique
