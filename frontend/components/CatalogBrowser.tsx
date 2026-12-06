@@ -1,13 +1,42 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState } from "react";
-import { carClasses, cars, type CarClass } from "@/lib/cars";
+import { useEffect, useMemo, useState } from "react";
+import { carClasses, type CarClass, type CatalogCar } from "@/lib/cars";
+
+type LoadState = "loading" | "ready" | "error";
 
 export default function CatalogBrowser() {
+  const [cars, setCars] = useState<CatalogCar[]>([]);
+  const [status, setStatus] = useState<LoadState>("loading");
   const [query, setQuery] = useState("");
   const [carClass, setCarClass] = useState<CarClass | "все">("все");
   const [selected, setSelected] = useState<string[]>([]);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/cars")
+      .then((response) => {
+        if (!response.ok) {
+          throw new Error("catalog request failed");
+        }
+        return response.json() as Promise<{ cars: CatalogCar[] }>;
+      })
+      .then((payload) => {
+        if (!cancelled) {
+          setCars(payload.cars);
+          setStatus("ready");
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setStatus("error");
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const visible = useMemo(() => {
     const normalized = query.trim().toLowerCase();
@@ -16,7 +45,7 @@ export default function CatalogBrowser() {
       const haystack = `${car.make} ${car.model} ${car.year}`.toLowerCase();
       return matchesClass && haystack.includes(normalized);
     });
-  }, [query, carClass]);
+  }, [cars, query, carClass]);
 
   function toggle(id: string) {
     setSelected((current) => {
@@ -61,11 +90,20 @@ export default function CatalogBrowser() {
         </div>
       </div>
 
-      {visible.length === 0 ? (
+      {status === "loading" ? (
+        <p className="text-sm text-stone-600">Загрузка каталога…</p>
+      ) : null}
+      {status === "error" ? (
+        <p className="rounded-2xl border border-dashed border-stone-300 bg-white p-6 text-sm text-stone-600">
+          Не удалось получить автомобили с /api/cars.
+        </p>
+      ) : null}
+      {status === "ready" && visible.length === 0 ? (
         <p className="rounded-2xl border border-dashed border-stone-300 bg-white p-6 text-sm text-stone-600">
           По этому запросу машин нет.
         </p>
-      ) : (
+      ) : null}
+      {status === "ready" && visible.length > 0 ? (
         <ul className="grid gap-4 md:grid-cols-2">
           {visible.map((car) => {
             const checked = selected.includes(car.id);
@@ -80,7 +118,7 @@ export default function CatalogBrowser() {
                       {car.make} {car.model}
                     </h2>
                     <p className="mt-1 text-sm text-stone-600">
-                      {car.year} · класс {car.carClass}
+                      {car.year} · класс {car.carClass ?? "ожидает осмотр"}
                     </p>
                   </div>
                   <label className="flex items-center gap-2 text-xs text-stone-600">
@@ -94,7 +132,7 @@ export default function CatalogBrowser() {
                 </div>
                 <p className="mt-3 text-sm text-stone-700">{car.certificate}</p>
                 <p className="mt-1 text-sm text-stone-500">
-                  Отзывов: {car.reviews.length}
+                  Отзывов: {car.reviewCount}
                 </p>
                 <Link
                   href={`/catalog/${car.id}`}
@@ -106,7 +144,7 @@ export default function CatalogBrowser() {
             );
           })}
         </ul>
-      )}
+      ) : null}
 
       <section className="rounded-2xl border border-stone-200 bg-white p-5">
         <h2 className="text-lg font-semibold">Сравнение</h2>
@@ -121,7 +159,8 @@ export default function CatalogBrowser() {
                   {car.make} {car.model}
                 </p>
                 <p className="text-stone-600">
-                  {car.year}, {car.carClass}, отзывов {car.reviews.length}
+                  {car.year}, {car.carClass ?? "без класса"}, отзывов{" "}
+                  {car.reviewCount}
                 </p>
               </li>
             ))}
