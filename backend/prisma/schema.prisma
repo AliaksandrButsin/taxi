@@ -1,13 +1,15 @@
-// PostgreSQL schema for the portal. The in-memory modules still run the app.
+// Supabase Postgres for the portal. The in-memory modules still run the app.
 // Generate the client with: npm run db:generate
+// DATABASE_URL points at db.<project>.supabase.co.
 
 generator client {
   provider = "prisma-client-js"
 }
 
 datasource db {
-  provider = "postgresql"
-  url      = env("DATABASE_URL")
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DATABASE_URL")
 }
 
 enum UserKind {
@@ -21,9 +23,9 @@ enum CarClass {
   first   @map("первый")
 }
 
-/// Registered account. A passenger is not a User.
+/// Portal profile. Id is the Supabase auth.users id. A passenger is not a User.
 model User {
-  id             String   @id @default(cuid())
+  id             String   @id @db.Uuid
   kind           UserKind
   fullName       String?
   email          String?  @unique
