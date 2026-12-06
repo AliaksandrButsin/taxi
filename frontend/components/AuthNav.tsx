@@ -39,14 +39,19 @@ export default function AuthNav() {
   }
 
   return (
-    <button
-      type="button"
-      className="hover:text-amber-800"
-      onClick={() => {
-        void supabase.auth.signOut();
-      }}
-    >
-      Выйти
-    </button>
+    <>
+      <Link href="/add-car" className="hover:text-amber-800">
+        Добавить авто
+      </Link>
+      <button
+        type="button"
+        className="hover:text-amber-800"
+        onClick={() => {
+          void supabase.auth.signOut();
+        }}
+      >
+        Выйти
+      </button>
+    </>
   );
 }
