@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import AuthNav from "@/components/AuthNav";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -28,6 +29,7 @@ export default function RootLayout({
               <Link href="/catalog" className="hover:text-amber-800">
                 Каталог
               </Link>
+              <AuthNav />
             </nav>
           </div>
         </header>
