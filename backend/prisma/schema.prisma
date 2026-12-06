@@ -1,0 +1,99 @@
+// PostgreSQL schema for the portal. The in-memory modules still run the app.
+// Generate the client with: npm run db:generate
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserKind {
+  individual
+  legal_entity
+}
+
+enum CarClass {
+  economy @map("эконом")
+  regular @map("регуляр")
+  first   @map("первый")
+}
+
+/// Registered account. A passenger is not a User.
+model User {
+  id             String   @id @default(cuid())
+  kind           UserKind
+  fullName       String?
+  email          String?  @unique
+  phone          String?
+  /// driver, owner. Empty for a legal entity.
+  roles          String[]
+  companyName    String?
+  /// мойка, шиномонтаж, осмотр, озонация. Empty for an individual.
+  services       String[]
+  stationAddress String?
+  connectionPaid Boolean  @default(false)
+  createdAt      DateTime @default(now())
+
+  cars        Car[]
+  inspections Inspection[]
+}
+
+/// One owner, many cars. Class, certificate, and QR come from an inspection.
+model Car {
+  id                           String    @id @default(cuid())
+  ownerId                      String
+  owner                        User      @relation(fields: [ownerId], references: [id])
+  make                         String
+  model                        String
+  year                         Int
+  vin                          String
+  ownerName                    String
+  registrationCertificatePhoto String
+  ownerPassportPhoto           String
+  confirmedByUser              Boolean   @default(false)
+  rodoAccepted                 Boolean   @default(false)
+  rodoAcceptedAt               DateTime?
+  photoStyle                   String    @default("unified")
+  photoBackground              String    @default("unified")
+  photoFront                   String?
+  photoSide                    String?
+  photoRear                    String?
+  photoInterior                String?
+  carClass                     CarClass?
+  certificateId                String?   @unique
+  qrId                         String?   @unique
+  contactsHiddenUntilRequest   Boolean   @default(true)
+  createdAt                    DateTime  @default(now())
+
+  inspections Inspection[]
+  reviews     Review[]
+}
+
+/// Station inspection of one car. Assigns class, certificate, and QR.
+model Inspection {
+  id             String   @id @default(cuid())
+  carId          String
+  car            Car      @relation(fields: [carId], references: [id])
+  stationAddress String
+  serviceUserId  String?
+  serviceUser    User?    @relation(fields: [serviceUserId], references: [id])
+  assignedClass  CarClass
+  certificateId  String   @unique
+  qrId           String   @unique
+  inspectedAt    DateTime @default(now())
+}
+
+/// QR review of one car. No passenger account and no user id.
+model Review {
+  id        String   @id @default(cuid())
+  carId     String
+  car       Car      @relation(fields: [carId], references: [id])
+  qrId      String
+  rating    Int
+  text      String
+  reviewer  String   @default("Пассажир по QR")
+  createdAt DateTime @default(now())
+}
