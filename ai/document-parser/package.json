@@ -1,0 +1,6 @@
+{
+  "name": "document-parser",
+  "private": true,
+  "description": "Stub: tech passport and owner passport photos in, structured car and owner data out.",
+  "main": "src/parse.ts"
+}
