@@ -101,14 +101,29 @@ model Car {
   photoRearRight               String?
   photoDashboard               String?
   photoRearSeats               String?
+  /// Catalog views built from the owner's photos.
+  photoPassenger               String?
+  photoDriver                  String?
   carClass                     CarClass?
   certificateId                String?   @unique
   qrId                         String?   @unique
   contactsHiddenUntilRequest   Boolean   @default(true)
   createdAt                    DateTime  @default(now())
 
-  inspections Inspection[]
-  reviews     Review[]
+  inspections  Inspection[]
+  reviews      Review[]
+  sourcePhotos CarSourcePhoto[]
+}
+
+/// Photos the owner uploaded. Catalog views are stored on the car itself.
+model CarSourcePhoto {
+  id        String   @id
+  carId     String
+  car       Car      @relation(fields: [carId], references: [id], onDelete: Cascade)
+  url       String
+  createdAt DateTime @default(now())
+
+  @@index([carId])
 }
 
 /// Station inspection of one car. Assigns class, certificate, and QR.

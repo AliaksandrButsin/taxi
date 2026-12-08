@@ -7,11 +7,15 @@ import {
   isPhotoSlot,
   photoMediaType,
   ensureRegistrationAvailable,
+  catalogGallery,
+  generateCatalogForCar,
   prisma,
   removeStoredFile,
+  storeSourcePhotos,
   writeSlotPhoto,
   type AuthOwner,
   type PhotoSlot,
+  type PhotoUpload,
 } from "./cars-http";
 import { isRemotePhoto } from "./photo-storage";
 import { confirmedFromFields } from "./registration-recognition";
@@ -106,6 +110,8 @@ export type OwnerCar = {
   promotion: "Не подключено";
   photos: PhotoSlot[];
   photoUrls: Record<PhotoSlot, string | null>;
+  sourcePhotos: Array<{ id: string; url: string }>;
+  catalogPhotos: Array<{ angle: string; url: string }>;
   reviews: Array<{
     id: string;
     rating: number;
@@ -186,6 +192,9 @@ type StoredCar = {
   photoRearRight: string | null;
   photoDashboard: string | null;
   photoRearSeats: string | null;
+  photoPassenger: string | null;
+  photoDriver: string | null;
+  sourcePhotos: Array<{ id: string; url: string }>;
   registrationCertificatePhoto: string;
   registrationCertificateBackPhoto: string | null;
   ownerPassportPhoto: string;
@@ -243,6 +252,10 @@ function toOwnerCar(car: StoredCar): OwnerCar {
       rear: remotePhoto(car.photoRear),
       interior: remotePhoto(car.photoInterior),
     },
+    sourcePhotos: car.sourcePhotos.map((photo) => ({ id: photo.id, url: photo.url })),
+    catalogPhotos: catalogGallery(car).flatMap((photo) =>
+      photo.url ? [{ angle: photo.angle, url: photo.url }] : [],
+    ),
     reviews: car.reviews.map((review) => ({
       id: review.id,
       rating: review.rating,
@@ -256,6 +269,7 @@ function toOwnerCar(car: StoredCar): OwnerCar {
 const carInclude = {
   inspections: { orderBy: { inspectedAt: "desc" as const }, take: 1 },
   reviews: { orderBy: { createdAt: "desc" as const } },
+  sourcePhotos: { orderBy: { createdAt: "asc" as const } },
 };
 
 async function ownCar(ownerId: string, carId: string): Promise<StoredCar> {
@@ -474,6 +488,9 @@ function storedFiles(car: StoredCar): Array<string | null> {
     car.photoRearRight,
     car.photoDashboard,
     car.photoRearSeats,
+    car.photoPassenger,
+    car.photoDriver,
+    ...car.sourcePhotos.map((photo) => photo.url),
   ];
 }
 
@@ -685,12 +702,114 @@ function readPhoto(req: IncomingMessage): Promise<{ slot: PhotoSlot; bytes: Buff
   });
 }
 
+function readSourcePhotos(req: IncomingMessage): Promise<PhotoUpload[]> {
+  const contentType = req.headers["content-type"] ?? "";
+  if (!contentType.toLowerCase().includes("multipart/form-data")) {
+    return Promise.reject(new ProfileError("Ожидается фото", 415));
+  }
+  return new Promise((resolve, reject) => {
+    const parser = Busboy({
+      headers: req.headers,
+      limits: { files: 12, fileSize: MAX_PHOTO_BYTES, fields: 2, fieldSize: 40 },
+    });
+    const files: Buffer[][] = [];
+    let truncated = false;
+    let failed: ProfileError | null = null;
+    let settled = false;
+    const fail = (error: unknown) => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      reject(error instanceof Error ? error : new ProfileError("Не удалось прочитать фото", 400));
+    };
+    parser.on("file", (name, stream) => {
+      if (name !== "carPhotos") {
+        stream.resume();
+        failed = new ProfileError("Нужны фото автомобиля", 400);
+        return;
+      }
+      const chunks: Buffer[] = [];
+      files.push(chunks);
+      stream.on("limit", () => {
+        truncated = true;
+      });
+      stream.on("data", (chunk: Buffer) => chunks.push(chunk));
+    });
+    parser.on("error", (error: unknown) => fail(error));
+    parser.on("close", () => {
+      if (failed) {
+        fail(failed);
+        return;
+      }
+      if (truncated) {
+        fail(new ProfileError("Фото должно быть не больше 5 МБ", 413));
+        return;
+      }
+      if (files.length === 0) {
+        fail(new ProfileError("Добавьте хотя бы одно фото автомобиля", 400));
+        return;
+      }
+      if (settled) {
+        return;
+      }
+      settled = true;
+      resolve(files.map((chunks) => ({ bytes: Buffer.concat(chunks) })));
+    });
+    req.pipe(parser);
+  });
+}
+
+export async function addSourcePhotos(
+  ownerId: string,
+  carId: string,
+  photos: PhotoUpload[],
+  accessToken: string,
+) {
+  const car = await ownCar(ownerId, carId);
+  await storeSourcePhotos(car.id, car.ownerId, photos, accessToken);
+  return toOwnerCar(await ownCar(ownerId, carId));
+}
+
+export async function removeSourcePhoto(
+  ownerId: string,
+  carId: string,
+  photoId: string,
+  accessToken: string,
+) {
+  const car = await ownCar(ownerId, carId);
+  const photo = car.sourcePhotos.find((item) => item.id === photoId);
+  if (!photo) {
+    throw new ProfileError("Фото не найдено", 404);
+  }
+  await prisma.carSourcePhoto.delete({ where: { id: photoId } });
+  await removeStoredFile(photo.url, accessToken).catch(() => undefined);
+  return toOwnerCar(await ownCar(ownerId, carId));
+}
+
+export async function makeCatalogPhotos(ownerId: string, carId: string, accessToken: string) {
+  try {
+    await generateCatalogForCar(ownerId, carId, accessToken);
+  } catch (error) {
+    if (error instanceof ProfileError) {
+      throw error;
+    }
+    const message = error instanceof Error ? error.message : "Не удалось сформировать фото для каталога";
+    const status = error instanceof Error && "status" in error ? Number((error as { status: number }).status) : 502;
+    throw new ProfileError(message, Number.isInteger(status) ? status : 502);
+  }
+  return toOwnerCar(await ownCar(ownerId, carId));
+}
+
 type ProfileRoute =
   | { name: "profile" }
   | { name: "vat" }
   | { name: "car"; id: string }
   | { name: "photos"; id: string }
-  | { name: "photo"; id: string; slot: string };
+  | { name: "photo"; id: string; slot: string }
+  | { name: "sources"; id: string }
+  | { name: "source"; id: string; photoId: string }
+  | { name: "catalogPhotos"; id: string };
 
 function matchProfile(pathname: string): ProfileRoute | null {
   if (pathname === "/api/profile") {
@@ -706,6 +825,22 @@ function matchProfile(pathname: string): ProfileRoute | null {
       id: decodeURIComponent(photo[1]),
       slot: decodeURIComponent(photo[2]),
     };
+  }
+  const source = /^\/api\/profile\/cars\/([^/]+)\/sources\/([^/]+)$/.exec(pathname);
+  if (source) {
+    return {
+      name: "source",
+      id: decodeURIComponent(source[1]),
+      photoId: decodeURIComponent(source[2]),
+    };
+  }
+  const sources = /^\/api\/profile\/cars\/([^/]+)\/sources$/.exec(pathname);
+  if (sources) {
+    return { name: "sources", id: decodeURIComponent(sources[1]) };
+  }
+  const catalogPhotos = /^\/api\/profile\/cars\/([^/]+)\/catalog-photos$/.exec(pathname);
+  if (catalogPhotos) {
+    return { name: "catalogPhotos", id: decodeURIComponent(catalogPhotos[1]) };
   }
   const photos = /^\/api\/profile\/cars\/([^/]+)\/photos$/.exec(pathname);
   if (photos) {
@@ -761,6 +896,21 @@ export async function dispatchProfile(
     }
     await deleteOwnCar(owner.id, route.id, token);
     sendJson(res, 200, { deleted: true });
+    return;
+  }
+  if (route.name === "sources" && req.method === "POST") {
+    const photos = await readSourcePhotos(req);
+    sendJson(res, 200, await addSourcePhotos(owner.id, route.id, photos, token));
+    return;
+  }
+  if (route.name === "source" && req.method === "DELETE") {
+    req.resume();
+    sendJson(res, 200, await removeSourcePhoto(owner.id, route.id, route.photoId, token));
+    return;
+  }
+  if (route.name === "catalogPhotos" && req.method === "POST") {
+    req.resume();
+    sendJson(res, 200, await makeCatalogPhotos(owner.id, route.id, token));
     return;
   }
   if (route.name === "photos" && req.method === "POST") {

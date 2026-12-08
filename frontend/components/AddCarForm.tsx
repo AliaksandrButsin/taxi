@@ -14,25 +14,7 @@ import { supabase } from "@/lib/supabase";
 
 const MAX_BYTES = 5 * 1024 * 1024;
 
-const CAR_SHOTS = [
-  ["frontLeft", "Передний левый угол"],
-  ["frontRight", "Передний правый угол"],
-  ["rearLeft", "Задний левый угол"],
-  ["rearRight", "Задний правый угол"],
-  ["dashboard", "Панель и салон спереди"],
-  ["rearSeats", "Задние сиденья"],
-] as const;
-
-type CarShot = (typeof CAR_SHOTS)[number][0];
-
-const EMPTY_SHOTS: Record<CarShot, File | null> = {
-  frontLeft: null,
-  frontRight: null,
-  rearLeft: null,
-  rearRight: null,
-  dashboard: null,
-  rearSeats: null,
-};
+const MAX_CAR_PHOTOS = 12;
 
 const inputClass =
   "mt-1 w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-sm outline-none ring-amber-700 focus:ring-2";
@@ -66,7 +48,7 @@ export default function AddCarForm() {
   const [front, setFront] = useState<File | null>(null);
   const [back, setBack] = useState<File | null>(null);
   const [passport, setPassport] = useState<File | null>(null);
-  const [carShots, setCarShots] = useState(EMPTY_SHOTS);
+  const [carPhotos, setCarPhotos] = useState<File[]>([]);
   const [rodoAccepted, setRodoAccepted] = useState(false);
   const [draft, setDraft] = useState<RegistrationDraft | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -112,12 +94,15 @@ export default function AddCarForm() {
   async function onRecognize(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError(null);
-    const shots = Object.values(carShots);
-    if (!front || !back || !passport || shots.some((file) => !file)) {
-      setError("Нужны документы и шесть фото автомобиля: четыре угла, панель и задние сиденья");
+    if (!front || !back || !passport || carPhotos.length === 0) {
+      setError("Нужны документы и хотя бы одно фото автомобиля");
       return;
     }
-    if ([front, back, passport, ...shots].some((file) => tooLarge(file))) {
+    if (carPhotos.length > MAX_CAR_PHOTOS) {
+      setError("Можно загрузить не больше 12 фото автомобиля");
+      return;
+    }
+    if ([front, back, passport, ...carPhotos].some((file) => tooLarge(file))) {
       setError("Каждое фото должно быть не больше 5 МБ");
       return;
     }
@@ -152,9 +137,8 @@ export default function AddCarForm() {
   async function onConfirm(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError(null);
-    const shots = Object.values(carShots);
-    if (!draft || !front || !back || !passport || shots.some((file) => !file)) {
-      setError("Нужны документы и шесть фото автомобиля: четыре угла, панель и задние сиденья");
+    if (!draft || !front || !back || !passport || carPhotos.length === 0) {
+      setError("Нужны документы и хотя бы одно фото автомобиля");
       return;
     }
     const token = await accessToken();
@@ -167,10 +151,8 @@ export default function AddCarForm() {
     body.append("registrationFront", front);
     body.append("registrationBack", back);
     body.append("ownerPassport", passport);
-    for (const [name, file] of Object.entries(carShots)) {
-      if (file) {
-        body.append(name, file);
-      }
+    for (const file of carPhotos) {
+      body.append("carPhotos", file);
     }
     body.append("rodoAccepted", "true");
     body.append("confirmed", "true");
@@ -358,7 +340,7 @@ export default function AddCarForm() {
               disabled={pending !== null}
               className="rounded-full bg-stone-900 px-5 py-3 text-sm font-medium text-white hover:bg-stone-700 disabled:opacity-60"
             >
-              {pending === "save" ? "Сохраняем и улучшаем фото…" : "Подтвердить и сохранить"}
+              {pending === "save" ? "Сохраняем…" : "Подтвердить и сохранить"}
             </button>
             <button
               type="button"
@@ -405,29 +387,22 @@ export default function AddCarForm() {
               className="mt-1 block w-full text-sm"
             />
           </label>
-          <fieldset className="space-y-3">
-            <legend className="text-sm font-medium">Фото автомобиля</legend>
-            <p className="text-sm text-stone-600">
-              Четыре угла, панель спереди и задние сиденья. По ним один раз собирается галерея в едином стиле.
-            </p>
-            {CAR_SHOTS.map(([name, label]) => (
-              <label key={name} className="block text-sm">
-                {label}
-                <input
-                  type="file"
-                  accept="image/jpeg,image/png,image/webp"
-                  onChange={(event) => {
-                    const file = event.target.files?.[0] ?? null;
-                    setCarShots((current) => ({ ...current, [name]: file }));
-                  }}
-                  className="mt-1 block w-full text-sm"
-                />
-                {carShots[name] ? (
-                  <span className="mt-1 block text-xs text-stone-500">{carShots[name]?.name}</span>
-                ) : null}
-              </label>
-            ))}
-          </fieldset>
+          <label className="block text-sm">
+            Фото автомобиля
+            <span className="text-stone-500"> — можно несколько файлов сразу</span>
+            <input
+              type="file"
+              multiple
+              accept="image/jpeg,image/png,image/webp"
+              onChange={(event) => setCarPhotos(Array.from(event.target.files ?? []))}
+              className="mt-1 block w-full text-sm"
+            />
+            {carPhotos.length > 0 ? (
+              <span className="mt-1 block text-xs text-stone-500">
+                {carPhotos.map((file) => file.name).join(", ")}
+              </span>
+            ) : null}
+          </label>
           <label className="flex items-start gap-3 text-sm leading-6">
             <input
               type="checkbox"

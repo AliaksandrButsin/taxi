@@ -61,6 +61,8 @@ export type ProfileCar = {
     | "interior",
     string | null
   >;
+  sourcePhotos: Array<{ id: string; url: string }>;
+  catalogPhotos: Array<{ angle: string; url: string }>;
   reviews: ProfileReview[];
 };
 
@@ -208,6 +210,38 @@ export async function addCarPhoto(
       body,
     }),
     "Не удалось добавить фото",
+  );
+}
+
+export async function deleteSourcePhoto(token: string, id: string, photoId: string): Promise<ProfileCar> {
+  return read(
+    await api(token, `/api/profile/cars/${encodeURIComponent(id)}/sources/${encodeURIComponent(photoId)}`, {
+      method: "DELETE",
+    }),
+    "Не удалось удалить фото",
+  );
+}
+
+export async function addSourcePhotos(token: string, id: string, files: File[]): Promise<ProfileCar> {
+  const body = new FormData();
+  for (const file of files) {
+    body.append("carPhotos", file);
+  }
+  return read(
+    await api(token, `/api/profile/cars/${encodeURIComponent(id)}/sources`, {
+      method: "POST",
+      body,
+    }),
+    "Не удалось добавить фото",
+  );
+}
+
+export async function generateCatalogPhotos(token: string, id: string): Promise<ProfileCar> {
+  return read(
+    await api(token, `/api/profile/cars/${encodeURIComponent(id)}/catalog-photos`, {
+      method: "POST",
+    }),
+    "Не удалось сформировать фото для каталога",
   );
 }
 

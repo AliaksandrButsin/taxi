@@ -8,11 +8,11 @@ import PhotoGallery from "@/components/PhotoGallery";
 import { ownersDiffer, VEHICLE_USES, type VehicleUse } from "@/lib/registration";
 import { decodePesel, peselHint } from "@/lib/pesel";
 import {
-  addCarPhoto,
-  carPhotoPath,
+  addSourcePhotos,
   deleteAccount,
   deleteCar,
-  deleteCarPhoto,
+  deleteSourcePhoto,
+  generateCatalogPhotos,
   getProfile,
   lookupVat,
   saveProfile,
@@ -26,22 +26,6 @@ import { supabase } from "@/lib/supabase";
 
 const inputClass =
   "mt-1 w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-sm outline-none ring-amber-700 focus:ring-2";
-
-const REAL_SLOTS = [
-  ["frontLeft", "передний левый"],
-  ["frontRight", "передний правый"],
-  ["rearLeft", "задний левый"],
-  ["rearRight", "задний правый"],
-  ["dashboard", "панель"],
-  ["rearSeats", "задние сиденья"],
-] as const;
-
-const LEGACY_SLOTS = [
-  ["front", "спереди"],
-  ["side", "сбоку"],
-  ["rear", "сзади"],
-  ["interior", "салон"],
-] as const;
 
 function Field({
   label,
@@ -76,7 +60,6 @@ export default function ProfileCabinet() {
   const [vat, setVat] = useState<ProfileVat | null>(null);
   const [cars, setCars] = useState<ProfileCar[]>([]);
   const [tabs, setTabs] = useState<Record<string, "info" | "extra">>({});
-  const [photos, setPhotos] = useState<Record<string, string>>({});
   const [confirmCar, setConfirmCar] = useState<string | null>(null);
   const [accountPhrase, setAccountPhrase] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -117,55 +100,6 @@ export default function ProfileCabinet() {
       ignore = true;
     };
   }, [router]);
-
-  const photoKey = cars
-    .map(
-      (car) =>
-        `${car.id}:${car.photos.join(",")}:${car.photoUrls ? Object.values(car.photoUrls).join(",") : ""}`,
-    )
-    .join("|");
-
-  useEffect(() => {
-    let cancelled = false;
-    const created: string[] = [];
-    async function loadPhotos() {
-      const token = (await supabase.auth.getSession()).data.session?.access_token;
-      if (!token) {
-        return;
-      }
-      const next: Record<string, string> = {};
-      for (const car of cars) {
-        for (const slot of car.photos) {
-          if (car.photoUrls?.[slot]) {
-            continue;
-          }
-          const response = await fetch(carPhotoPath(car.id, slot), {
-            headers: { Authorization: `Bearer ${token}` },
-          });
-          if (!response.ok) {
-            continue;
-          }
-          const url = URL.createObjectURL(await response.blob());
-          if (cancelled) {
-            URL.revokeObjectURL(url);
-            continue;
-          }
-          created.push(url);
-          next[`${car.id}:${slot}`] = url;
-        }
-      }
-      if (!cancelled) {
-        setPhotos(next);
-      }
-    }
-    void loadPhotos();
-    return () => {
-      cancelled = true;
-      for (const url of created) {
-        URL.revokeObjectURL(url);
-      }
-    };
-  }, [photoKey]);
 
   async function tokenOrRedirect(): Promise<string | null> {
     const token = (await supabase.auth.getSession()).data.session?.access_token;
@@ -269,15 +203,15 @@ export default function ProfileCabinet() {
     }
   }
 
-  async function onAddPhoto(car: ProfileCar, slot: ProfileCar["photos"][number], file: File) {
+  async function onAddSources(car: ProfileCar, files: File[]) {
     setError(null);
     const token = await tokenOrRedirect();
-    if (!token) {
+    if (!token || files.length === 0) {
       return;
     }
-    setPending(`photo:${car.id}:${slot}`);
+    setPending(`sources:${car.id}`);
     try {
-      replaceCar(await addCarPhoto(token, car.id, slot, file));
+      replaceCar(await addSourcePhotos(token, car.id, files));
     } catch (photoError) {
       setError(photoError instanceof Error ? photoError.message : "Не удалось добавить фото");
     } finally {
@@ -285,17 +219,35 @@ export default function ProfileCabinet() {
     }
   }
 
-  async function onDeletePhoto(car: ProfileCar, slot: ProfileCar["photos"][number]) {
+  async function onDeleteSource(car: ProfileCar, photoId: string) {
     setError(null);
     const token = await tokenOrRedirect();
     if (!token) {
       return;
     }
-    setPending(`photo:${car.id}:${slot}`);
+    setPending(`source:${photoId}`);
     try {
-      replaceCar(await deleteCarPhoto(token, car.id, slot));
+      replaceCar(await deleteSourcePhoto(token, car.id, photoId));
     } catch (photoError) {
       setError(photoError instanceof Error ? photoError.message : "Не удалось удалить фото");
+    } finally {
+      setPending(null);
+    }
+  }
+
+  async function onGenerateCatalog(car: ProfileCar) {
+    setError(null);
+    const token = await tokenOrRedirect();
+    if (!token) {
+      return;
+    }
+    setPending(`catalog:${car.id}`);
+    try {
+      replaceCar(await generateCatalogPhotos(token, car.id));
+    } catch (photoError) {
+      setError(
+        photoError instanceof Error ? photoError.message : "Не удалось сформировать фото для каталога",
+      );
     } finally {
       setPending(null);
     }
@@ -535,51 +487,68 @@ export default function ProfileCabinet() {
                         ))}
                       </fieldset>
                       <div>
-                        <h4 className="text-sm font-medium">Фото</h4>
-                        <PhotoGallery
-                          photos={[...REAL_SLOTS, ...LEGACY_SLOTS].flatMap(([slot, label]) => {
-                            const url = car.photoUrls?.[slot] ?? photos[`${car.id}:${slot}`];
-                            return url ? [{ src: url, alt: label }] : [];
-                          })}
-                        />
-                        <ul className="mt-3 grid grid-cols-2 gap-3 md:grid-cols-3">
-                          {[
-                            ...REAL_SLOTS,
-                            ...LEGACY_SLOTS.filter(([slot]) => car.photos.includes(slot)),
-                          ].map(([slot, label]) => {
-                            const url = car.photoUrls?.[slot] ?? photos[`${car.id}:${slot}`];
-                            return (
-                              <li key={slot} className="rounded-2xl border border-stone-200 p-3 text-sm">
-                                <p>{label}</p>
-                                {url ? null : <p className="mt-2 text-stone-500">Нет фото</p>}
-                                <label className="mt-2 block text-xs text-amber-800">
-                                  {car.photos.includes(slot) ? "Заменить" : "Добавить"}
-                                  <input
-                                    type="file"
-                                    accept="image/jpeg,image/png,image/webp"
-                                    className="mt-1 block w-full"
-                                    onChange={(event) => {
-                                      const file = event.target.files?.[0];
-                                      if (file) {
-                                        void onAddPhoto(car, slot, file);
-                                      }
-                                      event.target.value = "";
-                                    }}
-                                  />
-                                </label>
-                                {car.photos.includes(slot) ? (
-                                  <button
-                                    type="button"
-                                    className="mt-2 text-xs text-red-700"
-                                    onClick={() => void onDeletePhoto(car, slot)}
-                                  >
-                                    Удалить фото
-                                  </button>
-                                ) : null}
+                        <h4 className="text-sm font-medium">Загруженные фото</h4>
+                        {car.sourcePhotos.length === 0 ? (
+                          <p className="mt-2 text-sm text-stone-500">Фото пока нет.</p>
+                        ) : (
+                          <ul className="mt-3 grid grid-cols-2 gap-3 md:grid-cols-3">
+                            {car.sourcePhotos.map((photo, index) => (
+                              <li key={photo.id} className="rounded-2xl border border-stone-200 p-3 text-sm">
+                                {/* eslint-disable-next-line @next/next/no-img-element */}
+                                <img
+                                  src={photo.url}
+                                  alt={`Фото ${index + 1}`}
+                                  className="h-28 w-full rounded-xl object-cover"
+                                />
+                                <button
+                                  type="button"
+                                  disabled={pending !== null}
+                                  onClick={() => void onDeleteSource(car, photo.id)}
+                                  className="mt-2 text-xs text-red-700 disabled:opacity-60"
+                                >
+                                  {pending === `source:${photo.id}` ? "Удаляем…" : "Удалить"}
+                                </button>
                               </li>
-                            );
-                          })}
-                        </ul>
+                            ))}
+                          </ul>
+                        )}
+                        <label className="mt-3 block text-xs text-amber-800">
+                          Добавить фото
+                          <input
+                            type="file"
+                            multiple
+                            accept="image/jpeg,image/png,image/webp"
+                            className="mt-1 block w-full"
+                            onChange={(event) => {
+                              const files = Array.from(event.target.files ?? []);
+                              if (files.length > 0) {
+                                void onAddSources(car, files);
+                              }
+                              event.target.value = "";
+                            }}
+                          />
+                        </label>
+                        <button
+                          type="button"
+                          disabled={pending !== null || car.sourcePhotos.length === 0}
+                          onClick={() => void onGenerateCatalog(car)}
+                          className="mt-4 rounded-full bg-amber-800 px-5 py-3 text-sm font-medium text-white disabled:opacity-60"
+                        >
+                          {pending === `catalog:${car.id}`
+                            ? "Формируем фото…"
+                            : "Сформировать фото для каталога"}
+                        </button>
+                        {car.catalogPhotos.length > 0 ? (
+                          <div className="mt-4">
+                            <h4 className="text-sm font-medium">Фото для каталога</h4>
+                            <PhotoGallery
+                              photos={car.catalogPhotos.map((photo) => ({
+                                src: photo.url,
+                                alt: photo.angle,
+                              }))}
+                            />
+                          </div>
+                        ) : null}
                       </div>
                       <div>
                         <h4 className="text-sm font-medium">Отзывы</h4>
