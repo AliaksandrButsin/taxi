@@ -107,24 +107,48 @@ export type MinimalEdit = {
 export const MINIMAL_BANS =
   "Do not invent parts. Do not remove doors. Do not change the car model. Do not repair or remove dents, scratches, stickers, or lettering on the body. Keep consistent lighting and proportions.";
 
-export const MINIMAL_LAMP =
-  "Add one white taxi roof lamp with the word TAXI, strictly centered on the roof. Use this same lamp, the same size, and the same position on every exterior photo.";
+export const MINIMAL_REMOVE_LAMP =
+  "Remove the taxi roof lamp completely, including any TAXI sign on the roof. Restore the plain roof underneath. Do not add a taxi lamp.";
 
-export const MINIMAL_LAMP_FROM_REFERENCE =
-  "The second image is the reference taxi lamp. Place that exact lamp on the roof: white, with the word TAXI, strictly centered. Use this same lamp, the same size, and the same position on every exterior photo. Do not redesign the lamp.";
-
-export function minimalExteriorPrompt(hasLampReference: boolean): string {
+export function minimalExteriorPrompt(): string {
   const edit =
-    "Minimal edit of the first photo. Replace the background with a uniform light gray. Slightly straighten the camera angle only if the same view stays. Do not change the car, its color, wheels, headlights, body shape, stickers, lettering, or damage. Photorealistic.";
-  return [edit, hasLampReference ? MINIMAL_LAMP_FROM_REFERENCE : MINIMAL_LAMP, MINIMAL_BANS].join(" ");
+    "Minimal edit of this photo. Replace the background with a uniform light gray. Slightly straighten the camera angle only if the same view stays. Do not change the car, its color, wheels, headlights, body shape, stickers, lettering, or damage. Photorealistic.";
+  return [edit, MINIMAL_REMOVE_LAMP, MINIMAL_BANS].join(" ");
 }
 
 export function minimalInteriorPrompt(): string {
-  return `Minimal edit of this exact cabin photo. Slightly even the light and sharpness only. Do not change seats, dashboard, doors, camera angle, stickers, or damage. Do not add a taxi lamp. ${MINIMAL_BANS}`;
+  return `Minimal edit of this exact cabin photo. Slightly even the light and sharpness only. Do not change seats, dashboard, doors, camera angle, stickers, or damage. ${MINIMAL_REMOVE_LAMP} ${MINIMAL_BANS}`;
+}
+
+export const STUDIO_PROMPT = [
+  "Advertising studio cutout and retouch of this exact car for a catalog.",
+  "Keep the car identical to the source, including the taxi roof sign, every sticker, and the license plate.",
+  "Geometry, body color, and wheels stay identical to the source.",
+  "Do not change the camera angle or the proportions.",
+  "Do not remove details and do not invent details.",
+  "Keep dents, scratches, and other damage.",
+  "Do not move or change the taxi lamp.",
+  "Do not erase stickers or lettering.",
+  "Replace the background with a neutral light-gray studio cyclorama.",
+  "Place the car in the center of a round podium.",
+  "Remove street reflections and glare. Use soft studio lighting.",
+  "Only a soft contact shadow under the wheels.",
+  "Photorealistic.",
+  "Do not invent parts. Do not remove doors. Do not change the car model.",
+].join(" ");
+
+export function studioPrompt(): string {
+  return STUDIO_PROMPT;
+}
+
+export function studioExteriorIndexes(photos: readonly MinimalClassified[], count: number): number[] {
+  return minimalWork(photos, count)
+    .edits.filter((edit) => edit.role === "exterior")
+    .map((edit) => edit.index);
 }
 
 export function minimalDamagePrompt(): string {
-  return `Same exact car and the same visible damage. Move closer to the damaged body panel. Do not repair dents, scratches, stickers, or lettering. Use a uniform light gray background only where the original background shows. If the roof is not in the frame, do not invent a roof or a lamp. Photorealistic. ${MINIMAL_BANS}`;
+  return `Same exact car and the same visible damage. Move closer to the damaged body panel. Do not repair dents, scratches, stickers, or lettering. Use a uniform light gray background only where the original background shows. ${MINIMAL_REMOVE_LAMP} Photorealistic. ${MINIMAL_BANS}`;
 }
 
 /** Lamp reference is kept out of the edit list. Damage close-ups are only for exterior photos. */
@@ -209,6 +233,35 @@ async function decodeImage(payload: unknown): Promise<GeneratedImage> {
   throw new CarImageError("Генератор не вернул изображение", 502);
 }
 
+function xaiErrorText(payload: unknown): string {
+  if (!payload || typeof payload !== "object") {
+    return "";
+  }
+  const error = (payload as { error?: unknown }).error;
+  if (typeof error === "string") {
+    return error;
+  }
+  if (error && typeof error === "object" && typeof (error as { message?: unknown }).message === "string") {
+    return (error as { message: string }).message;
+  }
+  return "";
+}
+
+function throwXai(payload: unknown, status: number, fallback: string): never {
+  const detail = xaiErrorText(payload);
+  console.error(`xai ${status} ${detail.slice(0, 300)}`);
+  if (status === 401) {
+    throw new CarImageError("Ключ XAI_API_KEY отклонён", 500);
+  }
+  if (status === 403 || /credits|spending limit/i.test(detail)) {
+    throw new CarImageError(
+      "У команды xAI закончились кредиты или достигнут месячный лимит. Пополните баланс в кабинете xAI, чтобы снова обработать фото.",
+      402,
+    );
+  }
+  throw new CarImageError(fallback, status >= 400 && status < 600 ? status : 502);
+}
+
 function outputText(payload: unknown): string {
   if (!payload || typeof payload !== "object") {
     return "";
@@ -270,10 +323,10 @@ export async function classifyCarPhotos(urls: readonly string[]): Promise<Classi
     }),
     signal: AbortSignal.timeout(90_000),
   });
-  if (!response.ok) {
-    throw new CarImageError("Не удалось разобрать ракурсы фото", 502);
-  }
   const payload = (await response.json().catch(() => null)) as unknown;
+  if (!response.ok) {
+    throwXai(payload, response.status, "Не удалось разобрать ракурсы фото");
+  }
   let parsed: unknown;
   try {
     parsed = JSON.parse(outputText(payload));
@@ -330,10 +383,10 @@ export async function classifyMinimalPhotos(urls: readonly string[]): Promise<Mi
     }),
     signal: AbortSignal.timeout(90_000),
   });
-  if (!response.ok) {
-    throw new CarImageError("Не удалось разобрать фото для обработки", 502);
-  }
   const payload = (await response.json().catch(() => null)) as unknown;
+  if (!response.ok) {
+    throwXai(payload, response.status, "Не удалось разобрать фото для обработки");
+  }
   let parsed: unknown;
   try {
     parsed = JSON.parse(outputText(payload));
@@ -374,7 +427,7 @@ async function requestEdit(body: Record<string, unknown>): Promise<GeneratedImag
   });
   const payload = (await response.json().catch(() => null)) as unknown;
   if (!response.ok) {
-    throw new CarImageError("Не удалось сгенерировать фото автомобиля", response.status);
+    throwXai(payload, response.status, "Не удалось сгенерировать фото автомобиля");
   }
   return decodeImage(payload);
 }

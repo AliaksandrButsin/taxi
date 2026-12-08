@@ -14,6 +14,7 @@ import {
   deleteSourcePhoto,
   generateCatalogPhotos,
   processMinimalPhotos,
+  processStudioPhotos,
   getProfile,
   lookupVat,
   saveProfile,
@@ -231,6 +232,22 @@ export default function ProfileCabinet() {
       replaceCar(await deleteSourcePhoto(token, car.id, photoId));
     } catch (photoError) {
       setError(photoError instanceof Error ? photoError.message : "Не удалось удалить фото");
+    } finally {
+      setPending(null);
+    }
+  }
+
+  async function onProcessStudio(car: ProfileCar) {
+    setError(null);
+    const token = await tokenOrRedirect();
+    if (!token) {
+      return;
+    }
+    setPending(`studio:${car.id}`);
+    try {
+      replaceCar(await processStudioPhotos(token, car.id));
+    } catch (photoError) {
+      setError(photoError instanceof Error ? photoError.message : "Не удалось сделать студийную обработку");
     } finally {
       setPending(null);
     }
@@ -569,9 +586,20 @@ export default function ProfileCabinet() {
                               ? "Обрабатываем фото…"
                               : "Обработать фото (минимум)"}
                           </button>
+                          <button
+                            type="button"
+                            disabled={pending !== null || car.sourcePhotos.length === 0}
+                            onClick={() => void onProcessStudio(car)}
+                            className="rounded-full border border-stone-400 px-5 py-3 text-sm font-medium text-stone-900 disabled:opacity-60"
+                          >
+                            {pending === `studio:${car.id}` ? "Делаем студию…" : "Студийная обработка"}
+                          </button>
                         </div>
                         <p className="mt-3 text-xs text-stone-500">
-                          Минимальная обработка оставляет ту же машину, надписи, наклейки и повреждения. Фон становится светлым. На внешних фото одна белая лампа TAXI по центру крыши. Если среди загруженных фото есть эталон лампы, берётся он. Крупные кадры повреждений добавляются в конец.
+                          Минимальная обработка оставляет ту же машину, надписи, наклейки и повреждения. Фон становится светлым. Лампа TAXI с крыши убирается. Крупные кадры повреждений добавляются в конец.
+                        </p>
+                        <p className="mt-2 text-xs text-stone-500">
+                          Студийная обработка ставит автомобиль по центру круглого подиума на светло-серой циклораме. Ракурс, лампа TAXI, наклейки, номер и повреждения остаются как на исходном фото.
                         </p>
                         {car.catalogPhotos.length > 0 ? (
                           <div className="mt-4">
@@ -589,6 +617,17 @@ export default function ProfileCabinet() {
                             <h4 className="text-sm font-medium">Минимальная обработка</h4>
                             <PhotoGallery
                               photos={car.minimalPhotos.map((photo) => ({
+                                src: photo.url,
+                                alt: photo.label,
+                              }))}
+                            />
+                          </div>
+                        ) : null}
+                        {car.studioPhotos.length > 0 ? (
+                          <div className="mt-4">
+                            <h4 className="text-sm font-medium">Студийная обработка</h4>
+                            <PhotoGallery
+                              photos={car.studioPhotos.map((photo) => ({
                                 src: photo.url,
                                 alt: photo.label,
                               }))}

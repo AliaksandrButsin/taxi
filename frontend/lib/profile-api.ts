@@ -64,6 +64,7 @@ export type ProfileCar = {
   sourcePhotos: Array<{ id: string; url: string }>;
   catalogPhotos: Array<{ angle: string; url: string }>;
   minimalPhotos: Array<{ id: string; url: string; label: string }>;
+  studioPhotos: Array<{ id: string; url: string; label: string }>;
   reviews: ProfileReview[];
 };
 
@@ -234,6 +235,15 @@ export async function addSourcePhotos(token: string, id: string, files: File[]):
       body,
     }),
     "Не удалось добавить фото",
+  );
+}
+
+export async function processStudioPhotos(token: string, id: string): Promise<ProfileCar> {
+  return read(
+    await api(token, `/api/profile/cars/${encodeURIComponent(id)}/studio-photos`, {
+      method: "POST",
+    }),
+    "Не удалось сделать студийную обработку",
   );
 }
 

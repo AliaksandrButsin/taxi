@@ -114,6 +114,7 @@ model Car {
   reviews      Review[]
   sourcePhotos CarSourcePhoto[]
   minimalPhotos CarMinimalPhoto[]
+  studioPhotos CarStudioPhoto[]
 }
 
 /// Photos the owner uploaded. Catalog views are stored on the car itself.
@@ -129,6 +130,19 @@ model CarSourcePhoto {
 
 /// Lightly processed copies of the owner's photos. Kept apart from catalog generation.
 model CarMinimalPhoto {
+  id        String   @id
+  carId     String
+  car       Car      @relation(fields: [carId], references: [id], onDelete: Cascade)
+  url       String
+  label     String
+  sort      Int
+  createdAt DateTime @default(now())
+
+  @@index([carId, sort])
+}
+
+/// Studio retouch of the owner's exterior photos. Kept apart from catalog and minimal processing.
+model CarStudioPhoto {
   id        String   @id
   carId     String
   car       Car      @relation(fields: [carId], references: [id], onDelete: Cascade)

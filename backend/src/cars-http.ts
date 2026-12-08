@@ -3,6 +3,7 @@ import { mkdir, rm, writeFile } from "fs/promises";
 import path from "path";
 import { PrismaClient, type CarClass } from "@prisma/client";
 import {
+  CarImageError,
   classifyCarPhotos,
   classifyMinimalPhotos,
   editCatalogPhoto,
@@ -12,6 +13,8 @@ import {
   minimalExteriorPrompt,
   minimalInteriorPrompt,
   minimalWork,
+  studioExteriorIndexes,
+  studioPrompt,
   pickBest,
   type CatalogViewId,
 } from "./car-images";
@@ -311,6 +314,7 @@ export async function getPublicCar(id: string): Promise<
       ...catalogInclude,
       reviews: { orderBy: { createdAt: "desc" } },
       minimalPhotos: { orderBy: { sort: "asc" } },
+      studioPhotos: { orderBy: { sort: "asc" } },
     },
   });
   if (!car) {
@@ -319,9 +323,12 @@ export async function getPublicCar(id: string): Promise<
   const minimal = car.minimalPhotos.flatMap((photo) =>
     isRemotePhoto(photo.url) ? [{ angle: photo.label, url: photo.url }] : [],
   );
+  const studio = car.studioPhotos.flatMap((photo) =>
+    isRemotePhoto(photo.url) ? [{ angle: photo.label, url: photo.url }] : [],
+  );
   return {
     ...toCatalogCar(car),
-    photos: [...catalogGallery(car), ...minimal],
+    photos: [...catalogGallery(car), ...minimal, ...studio],
     reviews: car.reviews.map(toPublicReview),
   };
 }
@@ -502,6 +509,9 @@ export async function generateCatalogForCar(
         exteriorPrompt(view, taxi),
       );
     } catch (error) {
+      if (error instanceof CarImageError && error.status === 402) {
+        throw error;
+      }
       console.error(error instanceof Error ? error.message : "catalog photo failed");
     }
   }
@@ -535,7 +545,6 @@ export async function processMinimalPhotosForCar(
   if (work.edits.length === 0) {
     throw new CarUploadError("Нет фото автомобиля для минимальной обработки", 400);
   }
-  const lampUrl = work.lampIndex === null ? null : urls[work.lampIndex] ?? null;
   const saved: Array<{ id: string; carId: string; url: string; label: string; sort: number }> = [];
   const damaged: number[] = [];
   let exteriorCount = 0;
@@ -545,10 +554,9 @@ export async function processMinimalPhotosForCar(
     if (!source) {
       continue;
     }
-    const prompt = edit.role === "exterior" ? minimalExteriorPrompt(Boolean(lampUrl)) : minimalInteriorPrompt();
-    const references = edit.role === "exterior" && lampUrl ? [source, lampUrl] : [source];
+    const prompt = edit.role === "exterior" ? minimalExteriorPrompt() : minimalInteriorPrompt();
     try {
-      const image = await editCatalogPhoto(references, prompt);
+      const image = await editCatalogPhoto([source], prompt);
       const id = randomBytes(12).toString("hex");
       const url = await uploadCatalogPhoto(accessToken, car.ownerId, car.id, `minimal/${id}`, image.bytes, image.mediaType);
       const label = edit.role === "exterior" ? `обработка ${++exteriorCount}` : `салон ${++interiorCount}`;
@@ -557,6 +565,9 @@ export async function processMinimalPhotosForCar(
         damaged.push(edit.index);
       }
     } catch (error) {
+      if (error instanceof CarImageError && error.status === 402) {
+        throw error;
+      }
       console.error(error instanceof Error ? error.message : "minimal photo failed");
     }
   }
@@ -581,6 +592,9 @@ export async function processMinimalPhotosForCar(
         sort: saved.length,
       });
     } catch (error) {
+      if (error instanceof CarImageError && error.status === 402) {
+        throw error;
+      }
       console.error(error instanceof Error ? error.message : "damage close-up failed");
     }
   }
@@ -590,6 +604,64 @@ export async function processMinimalPhotosForCar(
   });
   const kept = new Set(saved.map((photo) => photo.url));
   for (const previous of car.minimalPhotos) {
+    if (!kept.has(previous.url)) {
+      await deleteRemotePhoto(accessToken, previous.url).catch(() => undefined);
+    }
+  }
+}
+
+/** Studio retouch of each real exterior photo. Catalog and minimal photos stay untouched. */
+export async function processStudioPhotosForCar(
+  ownerId: string,
+  carId: string,
+  accessToken: string,
+): Promise<void> {
+  const car = await prisma.car.findUnique({
+    where: { id: carId },
+    include: {
+      sourcePhotos: { orderBy: { createdAt: "asc" } },
+      studioPhotos: true,
+    },
+  });
+  if (!car || car.ownerId !== ownerId) {
+    throw new CarUploadError("Автомобиль не найден", 404);
+  }
+  const urls = car.sourcePhotos.map((photo) => photo.url).filter(isRemotePhoto);
+  if (urls.length === 0) {
+    throw new CarUploadError("Сначала загрузите фото автомобиля", 400);
+  }
+  const indexes = studioExteriorIndexes(await classifyMinimalPhotos(urls), urls.length);
+  if (indexes.length === 0) {
+    throw new CarUploadError("Нет внешнего фото автомобиля для студийной обработки", 400);
+  }
+  const saved: Array<{ id: string; carId: string; url: string; label: string; sort: number }> = [];
+  const prompt = studioPrompt();
+  for (const index of indexes) {
+    const source = urls[index];
+    if (!source) {
+      continue;
+    }
+    try {
+      const image = await editCatalogPhoto([source], prompt);
+      const id = randomBytes(12).toString("hex");
+      const url = await uploadCatalogPhoto(accessToken, car.ownerId, car.id, `studio/${id}`, image.bytes, image.mediaType);
+      saved.push({ id, carId: car.id, url, label: `студия ${saved.length + 1}`, sort: saved.length });
+    } catch (error) {
+      if (error instanceof CarImageError && error.status === 402) {
+        throw error;
+      }
+      console.error(error instanceof Error ? error.message : "studio photo failed");
+    }
+  }
+  if (saved.length === 0) {
+    throw new CarUploadError("Не удалось сделать студийную обработку", 502);
+  }
+  await prisma.$transaction(async (tx) => {
+    await tx.carStudioPhoto.deleteMany({ where: { carId: car.id } });
+    await tx.carStudioPhoto.createMany({ data: saved });
+  });
+  const kept = new Set(saved.map((photo) => photo.url));
+  for (const previous of car.studioPhotos) {
     if (!kept.has(previous.url)) {
       await deleteRemotePhoto(accessToken, previous.url).catch(() => undefined);
     }
