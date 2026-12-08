@@ -1,8 +1,10 @@
 import type { CarDetail, CatalogCar, Review } from "@/lib/cars";
 
-// Empty base keeps same-origin /api/cars until a real backend URL is set.
+// Same cars API that writes uploads into Supabase.
 const CATALOG_API_BASE = (
-  process.env.NEXT_PUBLIC_CATALOG_API_BASE ?? ""
+  process.env.NEXT_PUBLIC_CATALOG_API_BASE ??
+  process.env.NEXT_PUBLIC_CARS_API_BASE ??
+  "http://127.0.0.1:4000"
 ).replace(/\/$/, "");
 
 function catalogUrl(path: string): string {

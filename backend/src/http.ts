@@ -3,14 +3,52 @@ import Busboy from "busboy";
 import {
   CarUploadError,
   createCarFromUpload,
+  getPublicCar,
+  listPublicCars,
+  listPublicReviews,
+  photoMediaType,
   type AuthOwner,
   type PhotoUpload,
 } from "./cars-http";
+import {
+  RegistrationError,
+  confirmedFromFields,
+  recognizePolishRegistration,
+} from "./registration-recognition";
 
 const PORT = Number(process.env.PORT ?? "4000");
 const MAX_FILE_BYTES = 5 * 1024 * 1024;
-const MAX_REQUEST_BYTES = 16 * 1024 * 1024;
-const FILE_FIELDS = ["registrationCertificate", "ownerPassport", "carPhoto"] as const;
+const MAX_REQUEST_BYTES = 24 * 1024 * 1024;
+const FILE_FIELDS = [
+  "registrationFront",
+  "registrationBack",
+  "registrationCertificate",
+  "ownerPassport",
+  "carPhoto",
+] as const;
+const TEXT_FIELDS = [
+  "rodoAccepted",
+  "confirmed",
+  "year",
+  "ownerName",
+  "pesel",
+  "postalCode",
+  "city",
+  "street",
+  "building",
+  "secondOwnerName",
+  "secondPesel",
+  "secondPostalCode",
+  "secondCity",
+  "secondStreet",
+  "secondBuilding",
+  "registrationNumber",
+  "make",
+  "vehicleType",
+  "model",
+  "vin",
+  "vehicleUse",
+] as const;
 
 type FileField = (typeof FILE_FIELDS)[number];
 
@@ -40,7 +78,7 @@ function applyCors(req: IncomingMessage, res: ServerResponse): void {
     res.setHeader("Vary", "Origin");
   }
   res.setHeader("Access-Control-Allow-Headers", "Authorization, Content-Type");
-  res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
+  res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
 }
 
 function sendJson(res: ServerResponse, status: number, body: unknown): void {
@@ -82,12 +120,12 @@ async function supabaseUser(token: string): Promise<AuthOwner | null> {
   };
 }
 
-function parseUpload(req: IncomingMessage): Promise<{
-  registrationCertificate: PhotoUpload;
-  ownerPassport: PhotoUpload;
-  carPhoto?: PhotoUpload;
-  rodoAccepted: boolean;
-}> {
+type ParsedUpload = {
+  files: Map<FileField, PhotoUpload>;
+  fields: Record<string, string>;
+};
+
+function parseUpload(req: IncomingMessage): Promise<ParsedUpload> {
   const contentType = req.headers["content-type"] ?? "";
   if (!contentType.toLowerCase().includes("multipart/form-data")) {
     return Promise.reject(new CarUploadError("Ожидается загрузка файлов", 415));
@@ -97,14 +135,14 @@ function parseUpload(req: IncomingMessage): Promise<{
     const parser = Busboy({
       headers: req.headers,
       limits: {
-        files: FILE_FIELDS.length,
+        files: 4,
         fileSize: MAX_FILE_BYTES,
-        fields: 8,
-        fieldSize: 200,
+        fields: TEXT_FIELDS.length,
+        fieldSize: 500,
       },
     });
     const files = new Map<FileField, { chunks: Buffer[]; truncated: boolean }>();
-    let rodoAccepted = false;
+    const fields: Record<string, string> = {};
     let failed: CarUploadError | null = null;
     let settled = false;
     const fail = (error: unknown) => {
@@ -114,12 +152,7 @@ function parseUpload(req: IncomingMessage): Promise<{
       settled = true;
       reject(error instanceof Error ? error : new Error("Не удалось прочитать форму"));
     };
-    const succeed = (value: {
-      registrationCertificate: PhotoUpload;
-      ownerPassport: PhotoUpload;
-      carPhoto?: PhotoUpload;
-      rodoAccepted: boolean;
-    }) => {
+    const succeed = (value: ParsedUpload) => {
       if (settled) {
         return;
       }
@@ -143,9 +176,11 @@ function parseUpload(req: IncomingMessage): Promise<{
       });
     });
     parser.on("field", (name, value) => {
-      if (name === "rodoAccepted") {
-        rodoAccepted = value === "true";
+      if (!(TEXT_FIELDS as readonly string[]).includes(name) || name in fields) {
+        failed = new CarUploadError("Некорректный набор полей", 400);
+        return;
       }
+      fields[name] = value;
     });
     parser.on("filesLimit", () => {
       failed = new CarUploadError("Слишком много файлов", 400);
@@ -164,28 +199,87 @@ function parseUpload(req: IncomingMessage): Promise<{
           return;
         }
       }
-      const registration = files.get("registrationCertificate");
-      const passport = files.get("ownerPassport");
-      if (!registration || !passport) {
-        fail(new CarUploadError("Нужны фото техпаспорта и паспорта владельца", 400));
-        return;
+      const stored = new Map<FileField, PhotoUpload>();
+      for (const [name, file] of files) {
+        stored.set(name, { bytes: Buffer.concat(file.chunks) });
       }
-      const car = files.get("carPhoto");
-      succeed({
-        registrationCertificate: { bytes: Buffer.concat(registration.chunks) },
-        ownerPassport: { bytes: Buffer.concat(passport.chunks) },
-        ...(car ? { carPhoto: { bytes: Buffer.concat(car.chunks) } } : {}),
-        rodoAccepted,
-      });
+      succeed({ files: stored, fields });
     });
     req.pipe(parser);
   });
 }
 
+type CarsRoute = { id?: string; reviews: boolean; recognize: boolean };
+
+function carsRoute(pathname: string): CarsRoute | null {
+  if (pathname === "/api/cars") {
+    return { reviews: false, recognize: false };
+  }
+  if (pathname === "/api/cars/recognize") {
+    return { reviews: false, recognize: true };
+  }
+  const match = /^\/api\/cars\/([^/]+)(\/reviews)?$/.exec(pathname);
+  if (!match) {
+    return null;
+  }
+  return { id: decodeURIComponent(match[1]), reviews: Boolean(match[2]), recognize: false };
+}
+
+function photoOf(files: Map<FileField, PhotoUpload>, name: FileField): PhotoUpload | undefined {
+  return files.get(name);
+}
+
+function requirePhoto(photo: PhotoUpload | undefined, message: string): PhotoUpload {
+  if (!photo || photo.bytes.length === 0) {
+    throw new CarUploadError(message, 400);
+  }
+  if (!photoMediaType(photo.bytes)) {
+    throw new CarUploadError("Нужны фотографии JPEG, PNG или WebP", 400);
+  }
+  return photo;
+}
+
+async function requireOwner(req: IncomingMessage): Promise<AuthOwner> {
+  const token = bearerToken(req);
+  if (!token) {
+    req.resume();
+    throw new CarUploadError("Войдите, чтобы добавить автомобиль", 401);
+  }
+  const owner = await supabaseUser(token);
+  if (!owner) {
+    req.resume();
+    throw new CarUploadError("Сессия недействительна", 401);
+  }
+  return owner;
+}
+
+async function handleGet(route: CarsRoute, res: ServerResponse): Promise<void> {
+  if (!route.id) {
+    sendJson(res, 200, { cars: await listPublicCars() });
+    return;
+  }
+  if (route.reviews) {
+    const reviews = await listPublicReviews(route.id);
+    if (!reviews) {
+      sendJson(res, 404, { error: "not_found" });
+      return;
+    }
+    sendJson(res, 200, { reviews });
+    return;
+  }
+  const car = await getPublicCar(route.id);
+  if (!car) {
+    sendJson(res, 404, { error: "not_found" });
+    return;
+  }
+  sendJson(res, 200, car);
+}
+
 async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
   applyCors(req, res);
   const pathname = new URL(req.url ?? "/", "http://127.0.0.1").pathname;
-  if (pathname !== "/api/cars") {
+  const route = carsRoute(pathname);
+  if (!route) {
     req.resume();
     sendJson(res, 404, { error: "Не найдено" });
     return;
@@ -195,7 +289,16 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
     res.end();
     return;
   }
-  if (req.method !== "POST") {
+  if (req.method === "GET") {
+    if (route.recognize) {
+      req.resume();
+      sendJson(res, 405, { error: "Метод не поддерживается" });
+      return;
+    }
+    await handleGet(route, res);
+    return;
+  }
+  if (req.method !== "POST" || route.id) {
     req.resume();
     sendJson(res, 405, { error: "Метод не поддерживается" });
     return;
@@ -207,20 +310,52 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
     return;
   }
 
-  const token = bearerToken(req);
-  if (!token) {
-    req.resume();
-    sendJson(res, 401, { error: "Войдите, чтобы добавить автомобиль" });
-    return;
-  }
-  const owner = await supabaseUser(token);
-  if (!owner) {
-    req.resume();
-    sendJson(res, 401, { error: "Сессия недействительна" });
-    return;
-  }
+  const owner = await requireOwner(req);
   const upload = await parseUpload(req);
-  const car = await createCarFromUpload(owner, upload);
+  if (upload.fields.rodoAccepted !== "true") {
+    throw new CarUploadError("Нужно согласие на хранение данных по RODO", 400);
+  }
+  const front = requirePhoto(
+    photoOf(upload.files, "registrationFront") ??
+      photoOf(upload.files, "registrationCertificate"),
+    "Нужно фото лицевой стороны техпаспорта",
+  );
+  const back = requirePhoto(
+    photoOf(upload.files, "registrationBack"),
+    "Нужно фото оборотной стороны техпаспорта",
+  );
+  if (route.recognize) {
+    const frontType = photoMediaType(front.bytes);
+    const backType = photoMediaType(back.bytes);
+    if (!frontType || !backType) {
+      throw new CarUploadError("Нужны фотографии JPEG, PNG или WebP", 400);
+    }
+    const registration = await recognizePolishRegistration(
+      { bytes: front.bytes, mediaType: frontType },
+      { bytes: back.bytes, mediaType: backType },
+    );
+    sendJson(res, 200, registration);
+    return;
+  }
+  if (upload.fields.confirmed !== "true") {
+    throw new CarUploadError("Сначала проверьте и подтвердите данные техпаспорта", 400);
+  }
+  const passport = requirePhoto(
+    photoOf(upload.files, "ownerPassport"),
+    "Нужны фото техпаспорта и паспорта владельца",
+  );
+  const carPhoto = photoOf(upload.files, "carPhoto");
+  if (carPhoto) {
+    requirePhoto(carPhoto, "Фото автомобиля должно быть JPEG, PNG или WebP");
+  }
+  const car = await createCarFromUpload(owner, {
+    registrationFront: front,
+    registrationBack: back,
+    ownerPassport: passport,
+    ...(carPhoto ? { carPhoto } : {}),
+    rodoAccepted: true,
+    registration: confirmedFromFields(upload.fields),
+  });
   sendJson(res, 201, car);
 }
 
@@ -230,7 +365,7 @@ export function startCarsApi() {
   }
   const server = createServer((req, res) => {
     handle(req, res).catch((error: unknown) => {
-      if (error instanceof CarUploadError) {
+      if (error instanceof CarUploadError || error instanceof RegistrationError) {
         sendJson(res, error.status, { error: error.message });
         return;
       }

@@ -126,6 +126,9 @@ export default function CatalogBrowser() {
                   </label>
                 </div>
                 <p className="mt-3 text-sm text-stone-700">{car.certificate}</p>
+                {car.vehicleUse ? (
+                  <p className="mt-1 text-sm text-stone-700">{car.vehicleUse}</p>
+                ) : null}
                 <p className="mt-1 text-sm text-stone-500">
                   Отзывов: {car.reviewCount}
                 </p>

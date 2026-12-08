@@ -1,7 +1,8 @@
 import { randomBytes } from "crypto";
 import { mkdir, rm, writeFile } from "fs/promises";
 import path from "path";
-import { PrismaClient } from "@prisma/client";
+import { PrismaClient, type CarClass } from "@prisma/client";
+import type { ConfirmedRegistration } from "./registration-recognition";
 import { loadEnvFile } from "./load-env";
 
 loadEnvFile(path.join(__dirname, "..", ".env"));
@@ -30,16 +31,34 @@ export type PhotoUpload = {
 };
 
 export type CarUpload = {
-  registrationCertificate: PhotoUpload;
+  registrationFront: PhotoUpload;
+  registrationBack: PhotoUpload;
   ownerPassport: PhotoUpload;
   carPhoto?: PhotoUpload;
   rodoAccepted: boolean;
+  registration: ConfirmedRegistration;
 };
 
 type ImageKind = "jpg" | "png" | "webp";
 
 function uploadsRoot(): string {
   return path.join(__dirname, "..", "uploads");
+}
+
+export function photoMediaType(
+  bytes: Buffer,
+): "image/jpeg" | "image/png" | "image/webp" | null {
+  const kind = imageKind(bytes);
+  if (kind === "jpg") {
+    return "image/jpeg";
+  }
+  if (kind === "png") {
+    return "image/png";
+  }
+  if (kind === "webp") {
+    return "image/webp";
+  }
+  return null;
 }
 
 function imageKind(bytes: Buffer): ImageKind | null {
@@ -115,9 +134,140 @@ async function storePhoto(dir: string, name: string, bytes: Buffer): Promise<str
   return filename;
 }
 
+const CLASS_LABEL: Record<CarClass, "эконом" | "регуляр" | "первый"> = {
+  economy: "эконом",
+  regular: "регуляр",
+  first: "первый",
+};
+
+const PHOTO_ANGLES = ["спереди", "сбоку", "сзади", "салон"] as const;
+
+type CatalogCar = {
+  id: string;
+  ownerId: string;
+  make: string;
+  model: string;
+  year: number;
+  vin: string;
+  ownerName: string;
+  carClass: "эконом" | "регуляр" | "первый" | null;
+  certificate: string;
+  qrId: string | null;
+  reviewCount: number;
+  vehicleUse: string | null;
+};
+
+type PublicReview = {
+  id: string;
+  carId: string;
+  qrId: string;
+  rating: number;
+  text: string;
+  reviewer: string;
+};
+
+const catalogInclude = {
+  inspections: { orderBy: { inspectedAt: "desc" as const }, take: 1 },
+  _count: { select: { reviews: true } },
+};
+
+type CatalogRow = {
+  id: string;
+  ownerId: string;
+  make: string;
+  model: string;
+  year: number;
+  vin: string;
+  ownerName: string;
+  carClass: CarClass | null;
+  qrId: string | null;
+  vehicleUse: string | null;
+  inspections: { assignedClass: CarClass; stationAddress: string }[];
+  _count: { reviews: number };
+};
+
+function toCatalogCar(car: CatalogRow): CatalogCar {
+  const inspection = car.inspections[0];
+  return {
+    id: car.id,
+    ownerId: car.ownerId,
+    make: car.make,
+    model: car.model,
+    year: car.year,
+    vin: car.vin,
+    ownerName: car.ownerName,
+    carClass: car.carClass ? CLASS_LABEL[car.carClass] : null,
+    certificate: inspection
+      ? `Осмотр пройден, класс ${CLASS_LABEL[inspection.assignedClass]}. ${inspection.stationAddress}`
+      : "Ожидает осмотр",
+    qrId: car.qrId,
+    reviewCount: car._count.reviews,
+    vehicleUse: car.vehicleUse,
+  };
+}
+
+/** Public catalog rows from Supabase. Document photos stay on the server. */
+export async function listPublicCars(): Promise<CatalogCar[]> {
+  const cars = await prisma.car.findMany({
+    orderBy: { createdAt: "desc" },
+    include: catalogInclude,
+  });
+  return cars.map(toCatalogCar);
+}
+
+export async function getPublicCar(id: string): Promise<
+  | (CatalogCar & { photos: readonly string[]; reviews: PublicReview[] })
+  | null
+> {
+  const car = await prisma.car.findUnique({
+    where: { id },
+    include: {
+      ...catalogInclude,
+      reviews: { orderBy: { createdAt: "desc" } },
+    },
+  });
+  if (!car) {
+    return null;
+  }
+  return {
+    ...toCatalogCar(car),
+    photos: PHOTO_ANGLES,
+    reviews: car.reviews.map(toPublicReview),
+  };
+}
+
+export async function listPublicReviews(id: string): Promise<PublicReview[] | null> {
+  const car = await prisma.car.findUnique({
+    where: { id },
+    select: { reviews: { orderBy: { createdAt: "desc" } } },
+  });
+  if (!car) {
+    return null;
+  }
+  return car.reviews.map(toPublicReview);
+}
+
+function toPublicReview(review: {
+  id: string;
+  carId: string;
+  qrId: string;
+  rating: number;
+  text: string;
+  reviewer: string;
+}): PublicReview {
+  return {
+    id: review.id,
+    carId: review.carId,
+    qrId: review.qrId,
+    rating: review.rating,
+    text: review.text,
+    reviewer: review.reviewer,
+  };
+}
+
 /**
- * Photos are stored as files. Make, model, year, VIN and owner name stay
- * unrecognized until document parsing is connected.
+ * Saves a car only after the user has confirmed the registration fields.
+ * Passport and PESEL stay out of the public catalog mapping above.
  */
 export async function createCarFromUpload(owner: AuthOwner, upload: CarUpload) {
   if (upload.rodoAccepted !== true) {
@@ -132,25 +282,47 @@ export async function createCarFromUpload(owner: AuthOwner, upload: CarUpload) {
     const registrationFile = await storePhoto(
       dir,
       "registration-certificate",
-      upload.registrationCertificate.bytes,
+      upload.registrationFront.bytes,
+    );
+    const registrationBackFile = await storePhoto(
+      dir,
+      "registration-certificate-back",
+      upload.registrationBack.bytes,
     );
     const passportFile = await storePhoto(dir, "owner-passport", upload.ownerPassport.bytes);
     const carFile = upload.carPhoto
       ? await storePhoto(dir, "car", upload.carPhoto.bytes)
       : null;
     const prefix = `uploads/${uploadId}`;
+    const fields = upload.registration;
     return await prisma.car.create({
       data: {
         ownerId: owner.id,
-        make: "не распознано",
-        model: "не распознано",
-        year: 0,
-        vin: "не распознано",
-        ownerName: "не распознано",
+        make: fields.make,
+        model: fields.model,
+        year: fields.year,
+        vin: fields.vin,
+        ownerName: fields.ownerName,
+        registrationNumber: fields.registrationNumber,
+        vehicleType: fields.vehicleType,
+        pesel: fields.pesel,
+        ownerPostalCode: fields.ownerPostalCode,
+        ownerCity: fields.ownerCity,
+        ownerStreet: fields.ownerStreet,
+        ownerBuilding: fields.ownerBuilding,
+        secondOwnerName: fields.secondOwnerName,
+        secondOwnerPesel: fields.secondOwnerPesel,
+        secondOwnerPostalCode: fields.secondOwnerPostalCode,
+        secondOwnerCity: fields.secondOwnerCity,
+        secondOwnerStreet: fields.secondOwnerStreet,
+        secondOwnerBuilding: fields.secondOwnerBuilding,
+        twoOwners: fields.twoOwners,
+        vehicleUse: fields.vehicleUse,
         registrationCertificatePhoto: `${prefix}/${registrationFile}`,
+        registrationCertificateBackPhoto: `${prefix}/${registrationBackFile}`,
         ownerPassportPhoto: `${prefix}/${passportFile}`,
         photoFront: carFile ? `${prefix}/${carFile}` : null,
-        confirmedByUser: false,
+        confirmedByUser: true,
         rodoAccepted: true,
         rodoAcceptedAt: new Date(),
       },

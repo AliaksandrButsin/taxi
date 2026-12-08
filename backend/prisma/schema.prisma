@@ -53,7 +53,28 @@ model Car {
   year                         Int
   vin                          String
   ownerName                    String
+  /// A — numer rejestracyjny. Empty when the field was not recognized.
+  registrationNumber           String?
+  /// D.2. Empty when the document shows dashes or the field was not recognized.
+  vehicleType                  String?
+  /// C.1.2. Not shown in the public catalog.
+  pesel                        String?
+  ownerPostalCode              String?
+  ownerCity                    String?
+  ownerStreet                  String?
+  ownerBuilding                String?
+  secondOwnerName              String?
+  secondOwnerPesel             String?
+  secondOwnerPostalCode        String?
+  secondOwnerCity              String?
+  secondOwnerStreet            String?
+  secondOwnerBuilding          String?
+  /// True when C.1 and C.2 name different people.
+  twoOwners                    Boolean   @default(false)
+  /// «Такси» when the back says TAXI, otherwise «Авто для регистрации в такси».
+  vehicleUse                   String?
   registrationCertificatePhoto String
+  registrationCertificateBackPhoto String?
   ownerPassportPhoto           String
   confirmedByUser              Boolean   @default(false)
   rodoAccepted                 Boolean   @default(false)

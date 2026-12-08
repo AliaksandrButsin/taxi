@@ -1,3 +1,9 @@
+import {
+  completeDraft,
+  isRegistrationDraft,
+  type RegistrationDraft,
+} from "@/lib/registration";
+
 const CARS_API_BASE = (
   process.env.NEXT_PUBLIC_CARS_API_BASE ?? "http://127.0.0.1:4000"
 ).replace(/\/$/, "");
@@ -16,16 +22,7 @@ export type CreatedCar = {
 };
 
 export async function createCar(token: string, form: FormData): Promise<CreatedCar> {
-  let response: Response;
-  try {
-    response = await fetch(`${CARS_API_BASE}/api/cars`, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${token}` },
-      body: form,
-    });
-  } catch {
-    throw new Error("Не удалось связаться с сервером автомобилей");
-  }
+  const response = await postForm(token, "/api/cars", form);
   const payload = (await response.json().catch(() => null)) as
     | (CreatedCar & { error?: string })
     | null;
@@ -36,4 +33,33 @@ export async function createCar(token: string, form: FormData): Promise<CreatedC
     throw new Error("Сервер не вернул автомобиль");
   }
   return payload;
+}
+
+async function postForm(token: string, path: string, form: FormData): Promise<Response> {
+  try {
+    return await fetch(`${CARS_API_BASE}${path}`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}` },
+      body: form,
+    });
+  } catch {
+    throw new Error("Не удалось связаться с сервером автомобилей");
+  }
+}
+
+export async function recognizeRegistration(
+  token: string,
+  form: FormData,
+): Promise<RegistrationDraft> {
+  const response = await postForm(token, "/api/cars/recognize", form);
+  const payload = (await response.json().catch(() => null)) as
+    | (Partial<RegistrationDraft> & { error?: string })
+    | null;
+  if (!response.ok) {
+    throw new Error(payload?.error ?? "Не удалось распознать техпаспорт");
+  }
+  if (!isRegistrationDraft(payload)) {
+    throw new Error("Сервер не вернул данные техпаспорта");
+  }
+  return completeDraft(payload);
 }

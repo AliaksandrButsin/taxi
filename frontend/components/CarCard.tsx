@@ -119,6 +119,9 @@ export default function CarCard({ id }: { id: string }) {
             {shownCar?.certificate ??
               "Сертификат появится после осмотра на техстанции."}
           </p>
+          {shownCar?.vehicleUse ? (
+            <p className="mt-2 text-sm">{shownCar.vehicleUse}</p>
+          ) : null}
           <RequestButton />
         </article>
       </section>
