@@ -71,7 +71,7 @@ export default function CarCard({ id }: { id: string }) {
       <section className="mt-8">
         <h2 className="text-lg font-semibold">Фото автомобиля</h2>
         <p className="mt-1 text-sm text-stone-600">
-          Каталожные фото собраны по снимкам владельца. Нажмите фото, чтобы открыть его крупно.
+          В галерее каталожные фото и минимальная обработка по снимкам владельца. Нажмите фото, чтобы открыть его крупно.
         </p>
         <PhotoGallery
           photos={(shownCar?.photos ?? [])

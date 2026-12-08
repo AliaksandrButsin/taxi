@@ -13,6 +13,7 @@ import {
   deleteCar,
   deleteSourcePhoto,
   generateCatalogPhotos,
+  processMinimalPhotos,
   getProfile,
   lookupVat,
   saveProfile,
@@ -230,6 +231,22 @@ export default function ProfileCabinet() {
       replaceCar(await deleteSourcePhoto(token, car.id, photoId));
     } catch (photoError) {
       setError(photoError instanceof Error ? photoError.message : "Не удалось удалить фото");
+    } finally {
+      setPending(null);
+    }
+  }
+
+  async function onProcessMinimal(car: ProfileCar) {
+    setError(null);
+    const token = await tokenOrRedirect();
+    if (!token) {
+      return;
+    }
+    setPending(`minimal:${car.id}`);
+    try {
+      replaceCar(await processMinimalPhotos(token, car.id));
+    } catch (photoError) {
+      setError(photoError instanceof Error ? photoError.message : "Не удалось обработать фото");
     } finally {
       setPending(null);
     }
@@ -531,16 +548,31 @@ export default function ProfileCabinet() {
                         <p className="mt-3 text-xs text-stone-500">
                           Для внешних фото нужно реальное фото спереди-сбоку. Салон слегка улучшается только по настоящим фото салона.
                         </p>
-                        <button
-                          type="button"
-                          disabled={pending !== null || car.sourcePhotos.length === 0}
-                          onClick={() => void onGenerateCatalog(car)}
-                          className="mt-4 rounded-full bg-amber-800 px-5 py-3 text-sm font-medium text-white disabled:opacity-60"
-                        >
-                          {pending === `catalog:${car.id}`
-                            ? "Формируем фото…"
-                            : "Сформировать фото для каталога"}
-                        </button>
+                        <div className="mt-4 flex flex-wrap gap-3">
+                          <button
+                            type="button"
+                            disabled={pending !== null || car.sourcePhotos.length === 0}
+                            onClick={() => void onGenerateCatalog(car)}
+                            className="rounded-full bg-amber-800 px-5 py-3 text-sm font-medium text-white disabled:opacity-60"
+                          >
+                            {pending === `catalog:${car.id}`
+                              ? "Формируем фото…"
+                              : "Сформировать фото для каталога"}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={pending !== null || car.sourcePhotos.length === 0}
+                            onClick={() => void onProcessMinimal(car)}
+                            className="rounded-full border border-amber-800 px-5 py-3 text-sm font-medium text-amber-900 disabled:opacity-60"
+                          >
+                            {pending === `minimal:${car.id}`
+                              ? "Обрабатываем фото…"
+                              : "Обработать фото (минимум)"}
+                          </button>
+                        </div>
+                        <p className="mt-3 text-xs text-stone-500">
+                          Минимальная обработка оставляет ту же машину, надписи, наклейки и повреждения. Фон становится светлым. На внешних фото одна белая лампа TAXI по центру крыши. Если среди загруженных фото есть эталон лампы, берётся он. Крупные кадры повреждений добавляются в конец.
+                        </p>
                         {car.catalogPhotos.length > 0 ? (
                           <div className="mt-4">
                             <h4 className="text-sm font-medium">Фото для каталога</h4>
@@ -548,6 +580,17 @@ export default function ProfileCabinet() {
                               photos={car.catalogPhotos.map((photo) => ({
                                 src: photo.url,
                                 alt: photo.angle,
+                              }))}
+                            />
+                          </div>
+                        ) : null}
+                        {car.minimalPhotos.length > 0 ? (
+                          <div className="mt-4">
+                            <h4 className="text-sm font-medium">Минимальная обработка</h4>
+                            <PhotoGallery
+                              photos={car.minimalPhotos.map((photo) => ({
+                                src: photo.url,
+                                alt: photo.label,
                               }))}
                             />
                           </div>

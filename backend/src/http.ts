@@ -427,7 +427,7 @@ export function startCarsApi() {
     });
   });
   server.headersTimeout = 60_000;
-  server.requestTimeout = 900_000;
+  server.requestTimeout = 1_800_000;
   server.listen(PORT, "127.0.0.1", () => {
     console.log(`cars api http://127.0.0.1:${PORT}`);
   });

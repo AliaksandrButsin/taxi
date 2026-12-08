@@ -9,6 +9,7 @@ import {
   ensureRegistrationAvailable,
   catalogGallery,
   generateCatalogForCar,
+  processMinimalPhotosForCar,
   prisma,
   removeStoredFile,
   storeSourcePhotos,
@@ -112,6 +113,7 @@ export type OwnerCar = {
   photoUrls: Record<PhotoSlot, string | null>;
   sourcePhotos: Array<{ id: string; url: string }>;
   catalogPhotos: Array<{ angle: string; url: string }>;
+  minimalPhotos: Array<{ id: string; url: string; label: string }>;
   reviews: Array<{
     id: string;
     rating: number;
@@ -195,6 +197,7 @@ type StoredCar = {
   photoPassenger: string | null;
   photoDriver: string | null;
   sourcePhotos: Array<{ id: string; url: string }>;
+  minimalPhotos: Array<{ id: string; url: string; label: string }>;
   registrationCertificatePhoto: string;
   registrationCertificateBackPhoto: string | null;
   ownerPassportPhoto: string;
@@ -256,6 +259,11 @@ function toOwnerCar(car: StoredCar): OwnerCar {
     catalogPhotos: catalogGallery(car).flatMap((photo) =>
       photo.url ? [{ angle: photo.angle, url: photo.url }] : [],
     ),
+    minimalPhotos: car.minimalPhotos.map((photo) => ({
+      id: photo.id,
+      url: photo.url,
+      label: photo.label,
+    })),
     reviews: car.reviews.map((review) => ({
       id: review.id,
       rating: review.rating,
@@ -270,6 +278,7 @@ const carInclude = {
   inspections: { orderBy: { inspectedAt: "desc" as const }, take: 1 },
   reviews: { orderBy: { createdAt: "desc" as const } },
   sourcePhotos: { orderBy: { createdAt: "asc" as const } },
+  minimalPhotos: { orderBy: { sort: "asc" as const } },
 };
 
 async function ownCar(ownerId: string, carId: string): Promise<StoredCar> {
@@ -491,6 +500,7 @@ function storedFiles(car: StoredCar): Array<string | null> {
     car.photoPassenger,
     car.photoDriver,
     ...car.sourcePhotos.map((photo) => photo.url),
+    ...car.minimalPhotos.map((photo) => photo.url),
   ];
 }
 
@@ -801,6 +811,20 @@ export async function makeCatalogPhotos(ownerId: string, carId: string, accessTo
   return toOwnerCar(await ownCar(ownerId, carId));
 }
 
+export async function makeMinimalPhotos(ownerId: string, carId: string, accessToken: string) {
+  try {
+    await processMinimalPhotosForCar(ownerId, carId, accessToken);
+  } catch (error) {
+    if (error instanceof ProfileError) {
+      throw error;
+    }
+    const message = error instanceof Error ? error.message : "Не удалось обработать фото";
+    const status = error instanceof Error && "status" in error ? Number((error as { status: number }).status) : 502;
+    throw new ProfileError(message, Number.isInteger(status) ? status : 502);
+  }
+  return toOwnerCar(await ownCar(ownerId, carId));
+}
+
 type ProfileRoute =
   | { name: "profile" }
   | { name: "vat" }
@@ -809,7 +833,8 @@ type ProfileRoute =
   | { name: "photo"; id: string; slot: string }
   | { name: "sources"; id: string }
   | { name: "source"; id: string; photoId: string }
-  | { name: "catalogPhotos"; id: string };
+  | { name: "catalogPhotos"; id: string }
+  | { name: "minimalPhotos"; id: string };
 
 function matchProfile(pathname: string): ProfileRoute | null {
   if (pathname === "/api/profile") {
@@ -841,6 +866,10 @@ function matchProfile(pathname: string): ProfileRoute | null {
   const catalogPhotos = /^\/api\/profile\/cars\/([^/]+)\/catalog-photos$/.exec(pathname);
   if (catalogPhotos) {
     return { name: "catalogPhotos", id: decodeURIComponent(catalogPhotos[1]) };
+  }
+  const minimalPhotos = /^\/api\/profile\/cars\/([^/]+)\/minimal-photos$/.exec(pathname);
+  if (minimalPhotos) {
+    return { name: "minimalPhotos", id: decodeURIComponent(minimalPhotos[1]) };
   }
   const photos = /^\/api\/profile\/cars\/([^/]+)\/photos$/.exec(pathname);
   if (photos) {
@@ -911,6 +940,11 @@ export async function dispatchProfile(
   if (route.name === "catalogPhotos" && req.method === "POST") {
     req.resume();
     sendJson(res, 200, await makeCatalogPhotos(owner.id, route.id, token));
+    return;
+  }
+  if (route.name === "minimalPhotos" && req.method === "POST") {
+    req.resume();
+    sendJson(res, 200, await makeMinimalPhotos(owner.id, route.id, token));
     return;
   }
   if (route.name === "photos" && req.method === "POST") {

@@ -89,6 +89,95 @@ export function interiorPrompt(): string {
   return `Slightly improve sharpness and even the lighting only. Do not change the viewpoint, seats, dashboard, doors, or camera angle. ${BANS}`;
 }
 
+const MINIMAL_ROLES = ["exterior", "interior", "taxi-lamp", "skip"] as const;
+export type MinimalRole = (typeof MINIMAL_ROLES)[number];
+
+export type MinimalClassified = {
+  index: number;
+  role: MinimalRole;
+  damage: boolean;
+};
+
+export type MinimalEdit = {
+  index: number;
+  role: "exterior" | "interior";
+  damage: boolean;
+};
+
+export const MINIMAL_BANS =
+  "Do not invent parts. Do not remove doors. Do not change the car model. Do not repair or remove dents, scratches, stickers, or lettering on the body. Keep consistent lighting and proportions.";
+
+export const MINIMAL_LAMP =
+  "Add one white taxi roof lamp with the word TAXI, strictly centered on the roof. Use this same lamp, the same size, and the same position on every exterior photo.";
+
+export const MINIMAL_LAMP_FROM_REFERENCE =
+  "The second image is the reference taxi lamp. Place that exact lamp on the roof: white, with the word TAXI, strictly centered. Use this same lamp, the same size, and the same position on every exterior photo. Do not redesign the lamp.";
+
+export function minimalExteriorPrompt(hasLampReference: boolean): string {
+  const edit =
+    "Minimal edit of the first photo. Replace the background with a uniform light gray. Slightly straighten the camera angle only if the same view stays. Do not change the car, its color, wheels, headlights, body shape, stickers, lettering, or damage. Photorealistic.";
+  return [edit, hasLampReference ? MINIMAL_LAMP_FROM_REFERENCE : MINIMAL_LAMP, MINIMAL_BANS].join(" ");
+}
+
+export function minimalInteriorPrompt(): string {
+  return `Minimal edit of this exact cabin photo. Slightly even the light and sharpness only. Do not change seats, dashboard, doors, camera angle, stickers, or damage. Do not add a taxi lamp. ${MINIMAL_BANS}`;
+}
+
+export function minimalDamagePrompt(): string {
+  return `Same exact car and the same visible damage. Move closer to the damaged body panel. Do not repair dents, scratches, stickers, or lettering. Use a uniform light gray background only where the original background shows. If the roof is not in the frame, do not invent a roof or a lamp. Photorealistic. ${MINIMAL_BANS}`;
+}
+
+/** Lamp reference is kept out of the edit list. Damage close-ups are only for exterior photos. */
+export function minimalWork(photos: readonly MinimalClassified[], count: number): {
+  lampIndex: number | null;
+  edits: MinimalEdit[];
+} {
+  const seen = new Set<number>();
+  const ordered = [...photos]
+    .filter((photo) => photo.index >= 0 && photo.index < count && !seen.has(photo.index) && seen.add(photo.index))
+    .sort((left, right) => left.index - right.index);
+  const lamp = ordered.find((photo) => photo.role === "taxi-lamp") ?? null;
+  const edits = ordered.flatMap((photo): MinimalEdit[] => {
+    if (photo.index === lamp?.index) {
+      return [];
+    }
+    if (photo.role !== "exterior" && photo.role !== "interior") {
+      return [];
+    }
+    return [{ index: photo.index, role: photo.role, damage: photo.role === "exterior" && photo.damage }];
+  });
+  return { lampIndex: lamp?.index ?? null, edits };
+}
+
+const MINIMAL_CLASSIFY_PROMPT = `Classify every photo in order. Return one item per photo index.
+role:
+- exterior: the outside of this car, any angle, including a close view of the body.
+- interior: the cabin.
+- taxi-lamp: a reference photo whose main subject is a taxi roof lamp, not the whole car.
+- skip: a document, a person, or anything that is not this car.
+damage is true only when the car body in that photo shows a dent, scratch, crack, or broken part. A clean car is false. A taxi lamp mounted on the roof is not damage.`;
+
+const MINIMAL_CLASSIFY_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["photos"],
+  properties: {
+    photos: {
+      type: "array",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["index", "role", "damage"],
+        properties: {
+          index: { type: "integer" },
+          role: { type: "string", enum: [...MINIMAL_ROLES] },
+          damage: { type: "boolean" },
+        },
+      },
+    },
+  },
+} as const;
+
 function mediaTypeOf(value: unknown): GeneratedImage["mediaType"] {
   if (value === "image/png" || value === "image/webp" || value === "image/jpeg") {
     return value;
@@ -207,6 +296,65 @@ export async function classifyCarPhotos(urls: readonly string[]): Promise<Classi
     }
     const score = typeof quality === "number" ? Math.max(1, Math.min(5, Math.round(quality))) : 1;
     return [{ index, kind: kind as SourceKind, quality: score }];
+  });
+}
+
+export async function classifyMinimalPhotos(urls: readonly string[]): Promise<MinimalClassified[]> {
+  const key = process.env.XAI_API_KEY;
+  if (!key) {
+    throw new CarImageError("Задайте XAI_API_KEY", 500);
+  }
+  const content: Array<Record<string, unknown>> = [];
+  urls.forEach((url, index) => {
+    content.push({ type: "input_text", text: `Photo ${index}.` });
+    content.push({ type: "input_image", image_url: url, detail: "auto" });
+  });
+  content.push({ type: "input_text", text: MINIMAL_CLASSIFY_PROMPT });
+  const response = await fetch(RESPONSES_URL, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${key}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      model: VISION_MODEL,
+      input: [{ role: "user", content }],
+      text: {
+        format: {
+          type: "json_schema",
+          name: "minimal_photo_roles",
+          strict: true,
+          schema: MINIMAL_CLASSIFY_SCHEMA,
+        },
+      },
+    }),
+    signal: AbortSignal.timeout(90_000),
+  });
+  if (!response.ok) {
+    throw new CarImageError("Не удалось разобрать фото для обработки", 502);
+  }
+  const payload = (await response.json().catch(() => null)) as unknown;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(outputText(payload));
+  } catch {
+    throw new CarImageError("Не удалось разобрать фото для обработки", 502);
+  }
+  const photos =
+    parsed && typeof parsed === "object" && Array.isArray((parsed as { photos?: unknown }).photos)
+      ? (parsed as { photos: unknown[] }).photos
+      : [];
+  return photos.flatMap((item) => {
+    if (!item || typeof item !== "object") {
+      return [];
+    }
+    const index = (item as { index?: unknown }).index;
+    const role = (item as { role?: unknown }).role;
+    const damage = (item as { damage?: unknown }).damage;
+    if (typeof index !== "number" || !MINIMAL_ROLES.includes(role as MinimalRole)) {
+      return [];
+    }
+    return [{ index, role: role as MinimalRole, damage: damage === true }];
   });
 }
 

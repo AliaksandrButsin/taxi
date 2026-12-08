@@ -4,9 +4,14 @@ import path from "path";
 import { PrismaClient, type CarClass } from "@prisma/client";
 import {
   classifyCarPhotos,
+  classifyMinimalPhotos,
   editCatalogPhoto,
   exteriorPrompt,
   interiorPrompt,
+  minimalDamagePrompt,
+  minimalExteriorPrompt,
+  minimalInteriorPrompt,
+  minimalWork,
   pickBest,
   type CatalogViewId,
 } from "./car-images";
@@ -305,14 +310,18 @@ export async function getPublicCar(id: string): Promise<
     include: {
       ...catalogInclude,
       reviews: { orderBy: { createdAt: "desc" } },
+      minimalPhotos: { orderBy: { sort: "asc" } },
     },
   });
   if (!car) {
     return null;
   }
+  const minimal = car.minimalPhotos.flatMap((photo) =>
+    isRemotePhoto(photo.url) ? [{ angle: photo.label, url: photo.url }] : [],
+  );
   return {
     ...toCatalogCar(car),
-    photos: catalogGallery(car),
+    photos: [...catalogGallery(car), ...minimal],
     reviews: car.reviews.map(toPublicReview),
   };
 }
@@ -498,6 +507,93 @@ export async function generateCatalogForCar(
   }
   await saveInteriorView(car, "passenger", "interior-passenger", classified, urls, accessToken);
   await saveInteriorView(car, "driver", "interior-driver", classified, urls, accessToken);
+}
+
+const MAX_DAMAGE_CLOSEUPS = 4;
+
+/** Edits each real photo in place. Catalog columns stay untouched. Damage close-ups are appended. */
+export async function processMinimalPhotosForCar(
+  ownerId: string,
+  carId: string,
+  accessToken: string,
+): Promise<void> {
+  const car = await prisma.car.findUnique({
+    where: { id: carId },
+    include: {
+      sourcePhotos: { orderBy: { createdAt: "asc" } },
+      minimalPhotos: true,
+    },
+  });
+  if (!car || car.ownerId !== ownerId) {
+    throw new CarUploadError("Автомобиль не найден", 404);
+  }
+  const urls = car.sourcePhotos.map((photo) => photo.url).filter(isRemotePhoto);
+  if (urls.length === 0) {
+    throw new CarUploadError("Сначала загрузите фото автомобиля", 400);
+  }
+  const work = minimalWork(await classifyMinimalPhotos(urls), urls.length);
+  if (work.edits.length === 0) {
+    throw new CarUploadError("Нет фото автомобиля для минимальной обработки", 400);
+  }
+  const lampUrl = work.lampIndex === null ? null : urls[work.lampIndex] ?? null;
+  const saved: Array<{ id: string; carId: string; url: string; label: string; sort: number }> = [];
+  const damaged: number[] = [];
+  let exteriorCount = 0;
+  let interiorCount = 0;
+  for (const edit of work.edits) {
+    const source = urls[edit.index];
+    if (!source) {
+      continue;
+    }
+    const prompt = edit.role === "exterior" ? minimalExteriorPrompt(Boolean(lampUrl)) : minimalInteriorPrompt();
+    const references = edit.role === "exterior" && lampUrl ? [source, lampUrl] : [source];
+    try {
+      const image = await editCatalogPhoto(references, prompt);
+      const id = randomBytes(12).toString("hex");
+      const url = await uploadCatalogPhoto(accessToken, car.ownerId, car.id, `minimal/${id}`, image.bytes, image.mediaType);
+      const label = edit.role === "exterior" ? `обработка ${++exteriorCount}` : `салон ${++interiorCount}`;
+      saved.push({ id, carId: car.id, url, label, sort: saved.length });
+      if (edit.damage) {
+        damaged.push(edit.index);
+      }
+    } catch (error) {
+      console.error(error instanceof Error ? error.message : "minimal photo failed");
+    }
+  }
+  if (saved.length === 0) {
+    throw new CarUploadError("Не удалось обработать фото", 502);
+  }
+  let damageCount = 0;
+  for (const index of damaged.slice(0, MAX_DAMAGE_CLOSEUPS)) {
+    const source = urls[index];
+    if (!source) {
+      continue;
+    }
+    try {
+      const image = await editCatalogPhoto([source], minimalDamagePrompt());
+      const id = randomBytes(12).toString("hex");
+      const url = await uploadCatalogPhoto(accessToken, car.ownerId, car.id, `minimal/${id}`, image.bytes, image.mediaType);
+      saved.push({
+        id,
+        carId: car.id,
+        url,
+        label: `повреждение ${++damageCount}`,
+        sort: saved.length,
+      });
+    } catch (error) {
+      console.error(error instanceof Error ? error.message : "damage close-up failed");
+    }
+  }
+  await prisma.$transaction(async (tx) => {
+    await tx.carMinimalPhoto.deleteMany({ where: { carId: car.id } });
+    await tx.carMinimalPhoto.createMany({ data: saved });
+  });
+  const kept = new Set(saved.map((photo) => photo.url));
+  for (const previous of car.minimalPhotos) {
+    if (!kept.has(previous.url)) {
+      await deleteRemotePhoto(accessToken, previous.url).catch(() => undefined);
+    }
+  }
 }
 
 async function saveGeneratedView(
