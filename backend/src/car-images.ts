@@ -1,49 +1,24 @@
 const IMAGE_MODEL = process.env.XAI_IMAGE_MODEL ?? "grok-imagine-image-2.0";
+const VISION_MODEL = process.env.XAI_VISION_MODEL ?? "grok-4.7";
 const EDITS_URL = "https://api.x.ai/v1/images/edits";
-const MAX_REFERENCES = 5;
+const RESPONSES_URL = "https://api.x.ai/v1/responses";
 
-export const CATALOG_VIEWS = [
-  {
-    id: "frontRight",
-    label: "спереди-справа",
-    exterior: true,
-    instruction: "Show this exact car from the front-right corner, three-quarter view, the whole vehicle in frame.",
-  },
-  {
-    id: "frontLeft",
-    label: "спереди-слева",
-    exterior: true,
-    instruction: "Show this exact car from the front-left corner, three-quarter view, the whole vehicle in frame.",
-  },
-  {
-    id: "rearRight",
-    label: "сзади-справа",
-    exterior: true,
-    instruction: "Show this exact car from the rear-right corner, three-quarter view, the whole vehicle in frame.",
-  },
-  {
-    id: "rearLeft",
-    label: "сзади-слева",
-    exterior: true,
-    instruction: "Show this exact car from the rear-left corner, three-quarter view, the whole vehicle in frame.",
-  },
-  {
-    id: "passenger",
-    label: "салон для пассажиров",
-    exterior: false,
-    instruction:
-      "Show the passenger cabin of this exact car through the open right-hand passenger door. The door is open. Front seats and dashboard are visible. No people.",
-  },
-  {
-    id: "driver",
-    label: "салон для водителя",
-    exterior: false,
-    instruction:
-      "Show the driver area of this exact car from the rear seat, looking forward at the steering wheel and dashboard. No people.",
-  },
-] as const;
+export const BANS =
+  "Do not invent parts. Do not remove doors. Do not change the car model. Keep consistent lighting and proportions.";
 
-export type CatalogView = (typeof CATALOG_VIEWS)[number];
+export const TAXI_LAMP =
+  "Add one yellow taxi roof lamp, a small rectangular sign, strictly centered on the roof, the same size and the same position in every view. No lettering.";
+
+const SOURCE_KINDS = ["front-side", "interior-passenger", "interior-driver", "other"] as const;
+export type SourceKind = (typeof SOURCE_KINDS)[number];
+
+export type ClassifiedPhoto = {
+  index: number;
+  kind: SourceKind;
+  quality: number;
+};
+
+export type CatalogViewId = "frontLeft" | "frontRight" | "rearLeft" | "rearRight" | "passenger" | "driver";
 
 export class CarImageError extends Error {
   readonly status: number;
@@ -59,13 +34,59 @@ export type GeneratedImage = {
   mediaType: "image/jpeg" | "image/png" | "image/webp";
 };
 
-/** Spread a long upload across the six views. Each request can take at most five photos. */
-export function referenceWindow(urls: readonly string[], viewIndex: number): string[] {
-  if (urls.length <= MAX_REFERENCES) {
-    return [...urls];
+const CLASSIFY_PROMPT = `Classify every photo in order. Return one item per photo index.
+kind:
+- front-side: exterior three-quarter view that shows the front and one side of the whole car. Not a rear view, not a close-up, not the interior.
+- interior-passenger: real cabin photo from the open right-hand passenger door, or clearly the front passenger cabin.
+- interior-driver: real cabin photo from the rear seat looking toward the steering wheel.
+- other: anything else.
+quality is an integer from 1 to 5. Use 5 only when the subject is sharp, well lit, and fully visible. Do not call a rear or interior photo front-side.`;
+
+const CLASSIFY_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["photos"],
+  properties: {
+    photos: {
+      type: "array",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["index", "kind", "quality"],
+        properties: {
+          index: { type: "integer" },
+          kind: { type: "string", enum: [...SOURCE_KINDS] },
+          quality: { type: "integer" },
+        },
+      },
+    },
+  },
+} as const;
+
+export function pickBest(photos: readonly ClassifiedPhoto[], kind: SourceKind): number | null {
+  const matches = photos.filter((photo) => photo.kind === kind);
+  if (matches.length === 0) {
+    return null;
   }
-  const start = (viewIndex * 3) % urls.length;
-  return Array.from({ length: MAX_REFERENCES }, (_, offset) => urls[(start + offset) % urls.length]);
+  const best = [...matches].sort((left, right) => right.quality - left.quality || left.index - right.index)[0];
+  return best.index;
+}
+
+export function exteriorPrompt(view: Exclude<CatalogViewId, "passenger" | "driver">, taxi: boolean): string {
+  const lines: Record<typeof view, string> = {
+    frontLeft:
+      "Exact same car as in the reference photo. Keep the same color, wheels, headlights, body shape. Clean light gray background. Photorealistic. No changes to the car design.",
+    frontRight: taxi
+      ? "Same exact car, front-right three-quarter view. Opposite side from the reference. Same color, wheels, taxi sign."
+      : "Same exact car, front-right three-quarter view. Opposite side from the reference. Same color, wheels.",
+    rearLeft: "Same exact car, rear-left three-quarter view.",
+    rearRight: "Same exact car, rear-right three-quarter view.",
+  };
+  return [lines[view], BANS, taxi ? TAXI_LAMP : ""].filter((part) => part.length > 0).join(" ");
+}
+
+export function interiorPrompt(): string {
+  return `Slightly improve sharpness and even the lighting only. Do not change the viewpoint, seats, dashboard, doors, or camera angle. ${BANS}`;
 }
 
 function mediaTypeOf(value: unknown): GeneratedImage["mediaType"] {
@@ -99,7 +120,97 @@ async function decodeImage(payload: unknown): Promise<GeneratedImage> {
   throw new CarImageError("Генератор не вернул изображение", 502);
 }
 
-async function requestImage(body: Record<string, unknown>): Promise<GeneratedImage> {
+function outputText(payload: unknown): string {
+  if (!payload || typeof payload !== "object") {
+    return "";
+  }
+  const record = payload as { output_text?: unknown; output?: unknown };
+  if (typeof record.output_text === "string" && record.output_text.trim()) {
+    return record.output_text;
+  }
+  if (!Array.isArray(record.output)) {
+    return "";
+  }
+  const chunks: string[] = [];
+  for (const item of record.output) {
+    if (!item || typeof item !== "object" || !Array.isArray((item as { content?: unknown }).content)) {
+      continue;
+    }
+    for (const part of (item as { content: unknown[] }).content) {
+      if (
+        part &&
+        typeof part === "object" &&
+        (part as { type?: unknown }).type === "output_text" &&
+        typeof (part as { text?: unknown }).text === "string"
+      ) {
+        chunks.push((part as { text: string }).text);
+      }
+    }
+  }
+  return chunks.join("");
+}
+
+export async function classifyCarPhotos(urls: readonly string[]): Promise<ClassifiedPhoto[]> {
+  const key = process.env.XAI_API_KEY;
+  if (!key) {
+    throw new CarImageError("Задайте XAI_API_KEY", 500);
+  }
+  const content: Array<Record<string, unknown>> = [];
+  urls.forEach((url, index) => {
+    content.push({ type: "input_text", text: `Photo ${index}.` });
+    content.push({ type: "input_image", image_url: url, detail: "auto" });
+  });
+  content.push({ type: "input_text", text: CLASSIFY_PROMPT });
+  const response = await fetch(RESPONSES_URL, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${key}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      model: VISION_MODEL,
+      input: [{ role: "user", content }],
+      text: {
+        format: {
+          type: "json_schema",
+          name: "car_photo_kinds",
+          strict: true,
+          schema: CLASSIFY_SCHEMA,
+        },
+      },
+    }),
+    signal: AbortSignal.timeout(90_000),
+  });
+  if (!response.ok) {
+    throw new CarImageError("Не удалось разобрать ракурсы фото", 502);
+  }
+  const payload = (await response.json().catch(() => null)) as unknown;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(outputText(payload));
+  } catch {
+    throw new CarImageError("Не удалось разобрать ракурсы фото", 502);
+  }
+  const photos =
+    parsed && typeof parsed === "object" && Array.isArray((parsed as { photos?: unknown }).photos)
+      ? (parsed as { photos: unknown[] }).photos
+      : [];
+  return photos.flatMap((item) => {
+    if (!item || typeof item !== "object") {
+      return [];
+    }
+    const index = (item as { index?: unknown }).index;
+    const kind = (item as { kind?: unknown }).kind;
+    const quality = (item as { quality?: unknown }).quality;
+    if (typeof index !== "number" || !SOURCE_KINDS.includes(kind as SourceKind)) {
+      return [];
+    }
+    const score = typeof quality === "number" ? Math.max(1, Math.min(5, Math.round(quality))) : 1;
+    return [{ index, kind: kind as SourceKind, quality: score }];
+  });
+}
+
+async function requestEdit(body: Record<string, unknown>): Promise<GeneratedImage> {
   const key = process.env.XAI_API_KEY;
   if (!key) {
     throw new CarImageError("Задайте XAI_API_KEY", 500);
@@ -120,31 +231,11 @@ async function requestImage(body: Record<string, unknown>): Promise<GeneratedIma
   return decodeImage(payload);
 }
 
-function promptFor(view: CatalogView, taxi: boolean, count: number): string {
-  const lamp =
-    taxi && view.exterior
-      ? " Add one yellow taxi roof lamp centered on the roof toward the rear, with no lettering."
-      : "";
-  const style =
-    "Seamless light gray studio background, soft even daylight, no text, no watermark, no license plate. Keep the paint and body from the reference photos.";
-  if (count === 1) {
-    return `${view.instruction} ${style}${lamp}`;
-  }
-  const names = Array.from({ length: count }, (_, index) => `<IMAGE_${index}>`).join(", ");
-  return `Reference photos of one car: ${names}. ${view.instruction} ${style}${lamp}`;
-}
-
-/** Builds one catalog view from the owner's photos. One photo uses image; several use images. */
-export async function generateCatalogView(
-  referenceUrls: readonly string[],
-  view: CatalogView,
-  taxi: boolean,
-): Promise<GeneratedImage> {
-  const refs = referenceUrls.slice(0, MAX_REFERENCES);
-  if (refs.length === 0) {
+/** One reference uses image. The real photo plus the approved front-left view uses images. */
+export async function editCatalogPhoto(referenceUrls: readonly string[], prompt: string): Promise<GeneratedImage> {
+  if (referenceUrls.length === 0) {
     throw new CarImageError("Нет фото для генерации", 400);
   }
-  const prompt = promptFor(view, taxi, refs.length);
   const base = {
     model: IMAGE_MODEL,
     prompt,
@@ -152,14 +243,14 @@ export async function generateCatalogView(
     aspect_ratio: "16:9",
     n: 1,
   };
-  if (refs.length === 1) {
-    return requestImage({
+  if (referenceUrls.length === 1) {
+    return requestEdit({
       ...base,
-      image: { url: refs[0], type: "image_url" },
+      image: { url: referenceUrls[0], type: "image_url" },
     });
   }
-  return requestImage({
+  return requestEdit({
     ...base,
-    images: refs.map((url) => ({ url, type: "image_url" })),
+    images: referenceUrls.map((url) => ({ url, type: "image_url" })),
   });
 }

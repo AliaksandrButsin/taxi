@@ -528,6 +528,9 @@ export default function ProfileCabinet() {
                             }}
                           />
                         </label>
+                        <p className="mt-3 text-xs text-stone-500">
+                          Для внешних фото нужно реальное фото спереди-сбоку. Салон слегка улучшается только по настоящим фото салона.
+                        </p>
                         <button
                           type="button"
                           disabled={pending !== null || car.sourcePhotos.length === 0}

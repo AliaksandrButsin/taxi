@@ -3,10 +3,12 @@ import { mkdir, rm, writeFile } from "fs/promises";
 import path from "path";
 import { PrismaClient, type CarClass } from "@prisma/client";
 import {
-  CATALOG_VIEWS,
-  generateCatalogView,
-  referenceWindow,
-  type CatalogView,
+  classifyCarPhotos,
+  editCatalogPhoto,
+  exteriorPrompt,
+  interiorPrompt,
+  pickBest,
+  type CatalogViewId,
 } from "./car-images";
 import { loadEnvFile } from "./load-env";
 import { deleteRemotePhoto, isRemotePhoto, uploadCatalogPhoto } from "./photo-storage";
@@ -156,7 +158,7 @@ const GALLERY = [
   { angle: "салон для водителя", column: "photoDriver" },
 ] as const;
 
-const VIEW_COLUMN: Record<CatalogView["id"], (typeof GALLERY)[number]["column"]> = {
+const VIEW_COLUMN: Record<CatalogViewId, (typeof GALLERY)[number]["column"]> = {
   frontRight: "photoFrontRight",
   frontLeft: "photoFrontLeft",
   rearRight: "photoRearRight",
@@ -451,7 +453,7 @@ export async function storeSourcePhotos(
   }
 }
 
-/** Builds the six catalog views from every uploaded photo and replaces the previous set. */
+/** Front-left is generated from the best real front-side photo. Other exteriors copy that view. Interior is only enhanced, never invented. */
 export async function generateCatalogForCar(
   ownerId: string,
   carId: string,
@@ -468,34 +470,84 @@ export async function generateCatalogForCar(
   if (urls.length === 0) {
     throw new CarUploadError("Сначала загрузите фото автомобиля", 400);
   }
+  const classified = await classifyCarPhotos(urls);
+  const referenceIndex = pickBest(classified, "front-side");
+  if (referenceIndex === null || !urls[referenceIndex]) {
+    throw new CarUploadError("Нужно реальное фото автомобиля спереди-сбоку", 400);
+  }
+  const referenceUrl = urls[referenceIndex];
   const taxi = car.vehicleUse === "Такси";
-  let made = 0;
-  for (let index = 0; index < CATALOG_VIEWS.length; index += 1) {
-    const view = CATALOG_VIEWS[index];
-    const column = VIEW_COLUMN[view.id];
+  const frontLeftUrl = await saveGeneratedView(car, "frontLeft", accessToken, [referenceUrl], exteriorPrompt("frontLeft", taxi));
+  const exteriorFollowUps: Array<Exclude<CatalogViewId, "frontLeft" | "passenger" | "driver">> = [
+    "frontRight",
+    "rearLeft",
+    "rearRight",
+  ];
+  for (const view of exteriorFollowUps) {
     try {
-      const image = await generateCatalogView(referenceWindow(urls, index), view, taxi);
-      const url = await uploadCatalogPhoto(
+      await saveGeneratedView(
+        car,
+        view,
         accessToken,
-        ownerId,
-        carId,
-        view.id,
-        image.bytes,
-        image.mediaType,
+        [referenceUrl, frontLeftUrl],
+        exteriorPrompt(view, taxi),
       );
-      const previous = car[column];
-      await prisma.car.update({ where: { id: carId }, data: { [column]: url } });
-      if (previous && previous !== url) {
-        await deleteRemotePhoto(accessToken, previous).catch(() => undefined);
-      }
-      made += 1;
     } catch (error) {
       console.error(error instanceof Error ? error.message : "catalog photo failed");
     }
   }
-  if (made === 0) {
-    throw new CarUploadError("Не удалось сформировать фото для каталога", 502);
+  await saveInteriorView(car, "passenger", "interior-passenger", classified, urls, accessToken);
+  await saveInteriorView(car, "driver", "interior-driver", classified, urls, accessToken);
+}
+
+async function saveGeneratedView(
+  car: { id: string; ownerId: string } & Record<(typeof VIEW_COLUMN)[CatalogViewId], string | null>,
+  view: CatalogViewId,
+  accessToken: string,
+  referenceUrls: string[],
+  prompt: string,
+): Promise<string> {
+  const image = await editCatalogPhoto(referenceUrls, prompt);
+  const column = VIEW_COLUMN[view];
+  const url = await uploadCatalogPhoto(
+    accessToken,
+    car.ownerId,
+    car.id,
+    view,
+    image.bytes,
+    image.mediaType,
+  );
+  const previous = car[column];
+  await prisma.car.update({ where: { id: car.id }, data: { [column]: url } });
+  car[column] = url;
+  if (previous && previous !== url) {
+    await deleteRemotePhoto(accessToken, previous).catch(() => undefined);
   }
+  return url;
+}
+
+async function saveInteriorView(
+  car: { id: string; ownerId: string } & Record<(typeof VIEW_COLUMN)[CatalogViewId], string | null>,
+  view: "passenger" | "driver",
+  kind: "interior-passenger" | "interior-driver",
+  classified: Awaited<ReturnType<typeof classifyCarPhotos>>,
+  urls: string[],
+  accessToken: string,
+): Promise<void> {
+  const index = pickBest(classified, kind);
+  const source = index === null ? null : urls[index];
+  if (!source) {
+    const column = VIEW_COLUMN[view];
+    const previous = car[column];
+    if (!previous) {
+      return;
+    }
+    await prisma.car.update({ where: { id: car.id }, data: { [column]: null } });
+    car[column] = null;
+    await deleteRemotePhoto(accessToken, previous).catch(() => undefined);
+    return;
+  }
+  await saveGeneratedView(car, view, accessToken, [source], interiorPrompt());
 }
 
 export const PHOTO_SLOTS = [
