@@ -2,15 +2,15 @@
 
 import { useEffect, useState } from "react";
 import QRCode from "qrcode";
+import { reviewPageUrl } from "@/lib/reviews-api";
 
 export default function CarQr({ registrationNumber }: { registrationNumber: string }) {
+  const url = reviewPageUrl(registrationNumber);
   const [src, setSrc] = useState<string | null>(null);
-  const path = `/review/${encodeURIComponent(registrationNumber)}`;
 
   useEffect(() => {
-    const url = `${window.location.origin}${path}`;
     let cancelled = false;
-    QRCode.toDataURL(url, { margin: 1, width: 220, errorCorrectionLevel: "M" })
+    QRCode.toDataURL(url, { margin: 1, width: 240, errorCorrectionLevel: "M" })
       .then((dataUrl) => {
         if (!cancelled) {
           setSrc(dataUrl);
@@ -24,27 +24,28 @@ export default function CarQr({ registrationNumber }: { registrationNumber: stri
     return () => {
       cancelled = true;
     };
-  }, [path]);
+  }, [url]);
 
   return (
     <figure className="mt-4 w-fit">
-      {src ? (
-        // The image is a generated data URL, not a remote asset.
-        // eslint-disable-next-line @next/next/no-img-element
-        <img
-          src={src}
-          alt={`QR-код автомобиля ${registrationNumber}`}
-          width={220}
-          height={220}
-          className="rounded-xl border border-stone-200"
-        />
-      ) : (
-        <p className="text-sm text-stone-500">Готовим QR-код…</p>
-      )}
+      <a href={url} className="inline-block">
+        {src ? (
+          // The image is a generated data URL, not a remote asset.
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={src}
+            alt={`QR-код, открывает ${url}`}
+            width={240}
+            height={240}
+            className="rounded-xl border border-stone-200"
+          />
+        ) : (
+          <p className="text-sm text-stone-500">Готовим QR-код…</p>
+        )}
+      </a>
       <figcaption className="mt-2 text-sm text-stone-600">
-        Регистрационный номер{" "}
-        <a href={path} className="font-medium text-amber-800 hover:underline">
-          {registrationNumber}
+        <a href={url} className="font-medium text-amber-800 hover:underline">
+          {url}
         </a>
       </figcaption>
     </figure>

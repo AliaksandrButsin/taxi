@@ -1,3 +1,9 @@
+export const REVIEW_ORIGIN = "http://localhost:3000";
+
+export function reviewPageUrl(registrationNumber: string): string {
+  return `${REVIEW_ORIGIN}/review/${encodeURIComponent(registrationNumber)}`;
+}
+
 const API_BASE = (
   process.env.NEXT_PUBLIC_CARS_API_BASE ?? "http://127.0.0.1:4000"
 ).replace(/\/$/, "");

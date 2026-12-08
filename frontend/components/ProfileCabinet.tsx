@@ -20,6 +20,7 @@ import {
   type ProfileCar,
   type ProfileVat,
 } from "@/lib/profile-api";
+import { reviewPageUrl } from "@/lib/reviews-api";
 import { supabase } from "@/lib/supabase";
 
 const inputClass =
@@ -611,7 +612,7 @@ export default function ProfileCabinet() {
                       <div>
                         QR для отзывов:{" "}
                         {car.registrationNumber
-                          ? `/review/${car.registrationNumber}`
+                          ? reviewPageUrl(car.registrationNumber)
                           : "нужен регистрационный номер"}
                       </div>
                       <div>Продвижение в каталоге: {car.promotion}</div>

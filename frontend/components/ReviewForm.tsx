@@ -11,6 +11,7 @@ export default function ReviewForm({ registrationNumber }: { registrationNumber:
   const [text, setText] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
+  const [thanks, setThanks] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -43,6 +44,7 @@ export default function ReviewForm({ registrationNumber }: { registrationNumber:
         current ? { ...current, reviews: [review, ...current.reviews] } : current,
       );
       setText("");
+      setThanks(true);
     } catch (submitError) {
       setError(submitError instanceof Error ? submitError.message : "Не удалось сохранить отзыв");
     } finally {
@@ -54,9 +56,16 @@ export default function ReviewForm({ registrationNumber }: { registrationNumber:
     <main className="mx-auto max-w-xl px-6 py-16">
       <p className="text-sm text-stone-500">Отзыв без регистрации</p>
       <h1 className="mt-2 text-3xl font-semibold tracking-tight">
-        {car ? `${car.make} ${car.model}` : registrationNumber}
+        {car ? `${car.make} ${car.model}` : "Автомобиль"}
       </h1>
       <p className="mt-2 text-sm text-stone-600">Номер {registrationNumber}</p>
+      {car ? (
+        <dl className="mt-4 space-y-1 text-sm text-stone-700">
+          <div>Марка: {car.make}</div>
+          <div>Модель: {car.model}</div>
+          <div>Год: {car.year > 0 ? car.year : "не указан"}</div>
+        </dl>
+      ) : null}
       {status === "loading" ? <p className="mt-8 text-sm text-stone-600">Загрузка…</p> : null}
       {status === "missing" ? (
         <p className="mt-8 text-sm text-stone-600">
@@ -65,6 +74,11 @@ export default function ReviewForm({ registrationNumber }: { registrationNumber:
       ) : null}
       {status === "error" ? (
         <p className="mt-8 text-sm text-red-700">Не удалось открыть страницу отзыва.</p>
+      ) : null}
+      {thanks ? (
+        <p className="mt-6 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">
+          Спасибо за отзыв
+        </p>
       ) : null}
       {status === "ready" && car ? (
         <>
