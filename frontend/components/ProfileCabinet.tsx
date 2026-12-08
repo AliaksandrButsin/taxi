@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { FormEvent, useEffect, useState } from "react";
+import CarQr from "@/components/CarQr";
 import { ownersDiffer, VEHICLE_USES, type VehicleUse } from "@/lib/registration";
 import { decodePesel, peselHint } from "@/lib/pesel";
 import {
@@ -413,6 +414,13 @@ export default function ProfileCabinet() {
                   <h3 className="text-xl font-semibold">
                     {car.make} {car.model}
                   </h3>
+                  {car.registrationNumber ? (
+                    <CarQr registrationNumber={car.registrationNumber} />
+                  ) : (
+                    <p className="mt-2 text-sm text-stone-500">
+                      QR появится, когда будет регистрационный номер.
+                    </p>
+                  )}
                   <div className="mt-4 flex gap-2 text-sm">
                     <button
                       type="button"
@@ -600,7 +608,12 @@ export default function ProfileCabinet() {
                     <dl className="mt-5 space-y-2 text-sm text-stone-700">
                       <div>Класс: {car.carClass ?? "не присвоен"}</div>
                       <div>Сертификат: {car.certificate}</div>
-                      <div>QR для отзывов: {car.qrId ?? "появится после осмотра"}</div>
+                      <div>
+                        QR для отзывов:{" "}
+                        {car.registrationNumber
+                          ? `/review/${car.registrationNumber}`
+                          : "нужен регистрационный номер"}
+                      </div>
                       <div>Продвижение в каталоге: {car.promotion}</div>
                     </dl>
                   )}

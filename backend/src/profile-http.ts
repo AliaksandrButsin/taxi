@@ -6,6 +6,7 @@ import {
   absoluteStoredPhoto,
   isPhotoSlot,
   photoMediaType,
+  ensureRegistrationAvailable,
   prisma,
   removeStoredFile,
   writeSlotPhoto,
@@ -397,6 +398,7 @@ export async function updateOwnCar(ownerId: string, carId: string, body: Record<
     fields[name] = requireString(body, name);
   }
   const confirmed = confirmedFromFields(fields);
+  await ensureRegistrationAvailable(confirmed.registrationNumber, carId);
   await prisma.car.update({
     where: { id: carId },
     data: {
@@ -420,6 +422,7 @@ export async function updateOwnCar(ownerId: string, carId: string, body: Record<
       secondOwnerBuilding: confirmed.secondOwnerBuilding,
       twoOwners: confirmed.twoOwners,
       vehicleUse: confirmed.vehicleUse,
+      qrId: confirmed.registrationNumber,
       confirmedByUser: true,
     },
   });

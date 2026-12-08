@@ -129,6 +129,11 @@ function clean(value: unknown): string {
   return typeof value === "string" ? value.trim().replace(/\s+/g, " ") : "";
 }
 
+/** Plate key for the QR link /review/[registrationNumber]. Letters and digits only. */
+export function registrationKey(value: string): string {
+  return value.toUpperCase().replace(/[^A-Z0-9]/g, "");
+}
+
 function dashOnly(value: string): boolean {
   return value.length === 0 || /^[-–—._\s]+$/.test(value);
 }
@@ -197,7 +202,7 @@ export function draftFromModel(raw: unknown): RegistrationDraft {
     secondCity: meaningful(body.secondCity),
     secondStreet: meaningful(body.secondStreet),
     secondBuilding: meaningful(body.secondBuilding),
-    registrationNumber: clean(body.registrationNumber).toUpperCase(),
+    registrationNumber: registrationKey(clean(body.registrationNumber)),
     make: clean(body.make),
     vehicleType: dashOnly(clean(body.vehicleType)) ? "" : clean(body.vehicleType),
     model: clean(body.model),
@@ -277,7 +282,7 @@ export function confirmedFromFields(fields: Record<string, string>): ConfirmedRe
     secondCity: readField(fields, "secondCity"),
     secondStreet: readField(fields, "secondStreet"),
     secondBuilding: readField(fields, "secondBuilding"),
-    registrationNumber: readField(fields, "registrationNumber").toUpperCase(),
+    registrationNumber: registrationKey(readField(fields, "registrationNumber")),
     make: readField(fields, "make"),
     vehicleType: dashOnly(readField(fields, "vehicleType")) ? "" : readField(fields, "vehicleType"),
     model: readField(fields, "model"),

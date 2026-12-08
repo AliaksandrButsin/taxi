@@ -16,6 +16,7 @@ import {
   recognizePolishRegistration,
 } from "./registration-recognition";
 import { ProfileError, dispatchProfile } from "./profile-http";
+import { ReviewError, dispatchReviews } from "./reviews-http";
 
 const PORT = Number(process.env.PORT ?? "4000");
 const MAX_FILE_BYTES = 5 * 1024 * 1024;
@@ -282,6 +283,15 @@ async function handleGet(route: CarsRoute, res: ServerResponse): Promise<void> {
 async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
   applyCors(req, res);
   const pathname = new URL(req.url ?? "/", "http://127.0.0.1").pathname;
+  if (pathname === "/api/reviews" || pathname.startsWith("/api/reviews/")) {
+    if (req.method === "OPTIONS") {
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+    await dispatchReviews(req, res, pathname);
+    return;
+  }
   if (pathname === "/api/profile" || pathname.startsWith("/api/profile/")) {
     if (req.method === "OPTIONS") {
       res.writeHead(204);
@@ -383,7 +393,8 @@ export function startCarsApi() {
       if (
         error instanceof CarUploadError ||
         error instanceof RegistrationError ||
-        error instanceof ProfileError
+        error instanceof ProfileError ||
+        error instanceof ReviewError
       ) {
         sendJson(res, error.status, { error: error.message });
         return;

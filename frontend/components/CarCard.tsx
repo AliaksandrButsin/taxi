@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import CarQr from "@/components/CarQr";
 import RequestButton from "@/components/RequestButton";
 import { getCar, getCarReviews } from "@/lib/catalog-api";
 import { photoAngles, type CarDetail, type Review } from "@/lib/cars";
@@ -122,6 +123,13 @@ export default function CarCard({ id }: { id: string }) {
           {shownCar?.vehicleUse ? (
             <p className="mt-2 text-sm">{shownCar.vehicleUse}</p>
           ) : null}
+          {shownCar?.registrationNumber ? (
+            <CarQr registrationNumber={shownCar.registrationNumber} />
+          ) : (
+            <p className="mt-3 text-sm text-stone-500">
+              QR появится, когда будет регистрационный номер.
+            </p>
+          )}
           <RequestButton />
         </article>
       </section>

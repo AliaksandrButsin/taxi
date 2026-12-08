@@ -153,6 +153,7 @@ type CatalogCar = {
   carClass: "эконом" | "регуляр" | "первый" | null;
   certificate: string;
   qrId: string | null;
+  registrationNumber: string | null;
   reviewCount: number;
   vehicleUse: string | null;
 };
@@ -181,6 +182,7 @@ type CatalogRow = {
   ownerName: string;
   carClass: CarClass | null;
   qrId: string | null;
+  registrationNumber: string | null;
   vehicleUse: string | null;
   inspections: { assignedClass: CarClass; stationAddress: string }[];
   _count: { reviews: number };
@@ -201,6 +203,7 @@ function toCatalogCar(car: CatalogRow): CatalogCar {
       ? `Осмотр пройден, класс ${CLASS_LABEL[inspection.assignedClass]}. ${inspection.stationAddress}`
       : "Ожидает осмотр",
     qrId: car.qrId,
+    registrationNumber: car.registrationNumber,
     reviewCount: car._count.reviews,
     vehicleUse: car.vehicleUse,
   };
@@ -295,6 +298,7 @@ export async function createCarFromUpload(owner: AuthOwner, upload: CarUpload) {
       : null;
     const prefix = `uploads/${uploadId}`;
     const fields = upload.registration;
+    await ensureRegistrationAvailable(fields.registrationNumber);
     return await prisma.car.create({
       data: {
         ownerId: owner.id,
@@ -318,6 +322,7 @@ export async function createCarFromUpload(owner: AuthOwner, upload: CarUpload) {
         secondOwnerBuilding: fields.secondOwnerBuilding,
         twoOwners: fields.twoOwners,
         vehicleUse: fields.vehicleUse,
+        qrId: fields.registrationNumber,
         registrationCertificatePhoto: `${prefix}/${registrationFile}`,
         registrationCertificateBackPhoto: `${prefix}/${registrationBackFile}`,
         ownerPassportPhoto: `${prefix}/${passportFile}`,
@@ -363,6 +368,25 @@ export async function writeSlotPhoto(carId: string, slot: PhotoSlot, bytes: Buff
   const filename = `${slot}.${kind}`;
   await writeFile(path.join(dir, filename), bytes);
   return `uploads/cars/${carId}/${filename}`;
+}
+
+export async function ensureRegistrationAvailable(
+  plate: string | null,
+  exceptId?: string,
+): Promise<void> {
+  if (!plate) {
+    return;
+  }
+  const taken = await prisma.car.findFirst({
+    where: {
+      ...(exceptId ? { id: { not: exceptId } } : {}),
+      OR: [{ registrationNumber: plate }, { qrId: plate }],
+    },
+    select: { id: true },
+  });
+  if (taken) {
+    throw new CarUploadError("Автомобиль с таким регистрационным номером уже есть", 409);
+  }
 }
 
 export async function removeStoredFile(stored: string | null | undefined): Promise<void> {

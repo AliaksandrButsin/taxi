@@ -62,8 +62,8 @@ model Car {
   year                         Int
   vin                          String
   ownerName                    String
-  /// A — numer rejestracyjny. Empty when the field was not recognized.
-  registrationNumber           String?
+  /// A — numer rejestracyjny, also the public review QR key. Empty when unrecognized.
+  registrationNumber           String?   @unique
   /// D.2. Empty when the document shows dashes or the field was not recognized.
   vehicleType                  String?
   /// C.1.2. Not shown in the public catalog.

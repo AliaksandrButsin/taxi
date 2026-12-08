@@ -56,6 +56,7 @@ export type CatalogCar = {
   carClass: CarClass | null;
   certificate: string;
   qrId: string | null;
+  registrationNumber: string | null;
   reviewCount: number;
   vehicleUse: string | null;
 };
@@ -217,6 +218,7 @@ function toCatalogCar(car: Car): CatalogCar {
     carClass: car.carClass,
     certificate: certificateLabel(car),
     qrId: car.qrId,
+    registrationNumber: null,
     reviewCount: reviewsFor(car.id).length,
     vehicleUse: null,
   };
