@@ -37,6 +37,7 @@ export type ProfileCar = {
   qrId: string | null;
   promotion: string;
   photos: Array<"front" | "side" | "rear" | "interior">;
+  photoUrls: Record<"front" | "side" | "rear" | "interior", string | null>;
   reviews: ProfileReview[];
 };
 

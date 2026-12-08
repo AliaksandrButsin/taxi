@@ -1,9 +1,17 @@
 import { randomBytes } from "crypto";
-import { mkdir, rm, writeFile } from "fs/promises";
+import { mkdir, readFile, rm, writeFile } from "fs/promises";
 import path from "path";
 import { PrismaClient, type CarClass } from "@prisma/client";
-import type { ConfirmedRegistration } from "./registration-recognition";
+import {
+  CATALOG_ANGLES,
+  canGenerateFromIdentity,
+  generateCatalogAngle,
+  type CatalogAngle,
+  type GeneratedImage,
+} from "./car-images";
 import { loadEnvFile } from "./load-env";
+import { deleteRemotePhoto, isRemotePhoto, uploadCatalogPhoto } from "./photo-storage";
+import type { ConfirmedRegistration } from "./registration-recognition";
 
 loadEnvFile(path.join(__dirname, "..", ".env"));
 
@@ -140,7 +148,19 @@ const CLASS_LABEL: Record<CarClass, "эконом" | "регуляр" | "пер�
   first: "первый",
 };
 
-const PHOTO_ANGLES = ["спереди", "сбоку", "сзади", "салон"] as const;
+const GALLERY = [
+  { slot: "front", angle: "спереди" },
+  { slot: "side", angle: "сбоку" },
+  { slot: "rear", angle: "сзади" },
+  { slot: "interior", angle: "салон" },
+] as const;
+
+const SLOT_COLUMN = {
+  front: "photoFront",
+  side: "photoSide",
+  rear: "photoRear",
+  interior: "photoInterior",
+} as const;
 
 type CatalogCar = {
   id: string;
@@ -184,9 +204,25 @@ type CatalogRow = {
   qrId: string | null;
   registrationNumber: string | null;
   vehicleUse: string | null;
+  photoFront: string | null;
+  photoSide: string | null;
+  photoRear: string | null;
+  photoInterior: string | null;
   inspections: { assignedClass: CarClass; stationAddress: string }[];
   _count: { reviews: number };
 };
+
+export function catalogGallery(car: {
+  photoFront: string | null;
+  photoSide: string | null;
+  photoRear: string | null;
+  photoInterior: string | null;
+}): Array<{ angle: string; url: string | null }> {
+  return GALLERY.map((item) => {
+    const stored = car[SLOT_COLUMN[item.slot]];
+    return { angle: item.angle, url: isRemotePhoto(stored) ? stored : null };
+  });
+}
 
 function toCatalogCar(car: CatalogRow): CatalogCar {
   const inspection = car.inspections[0];
@@ -219,7 +255,10 @@ export async function listPublicCars(): Promise<CatalogCar[]> {
 }
 
 export async function getPublicCar(id: string): Promise<
-  | (CatalogCar & { photos: readonly string[]; reviews: PublicReview[] })
+  | (CatalogCar & {
+      photos: Array<{ angle: string; url: string | null }>;
+      reviews: PublicReview[];
+    })
   | null
 > {
   const car = await prisma.car.findUnique({
@@ -234,7 +273,7 @@ export async function getPublicCar(id: string): Promise<
   }
   return {
     ...toCatalogCar(car),
-    photos: PHOTO_ANGLES,
+    photos: catalogGallery(car),
     reviews: car.reviews.map(toPublicReview),
   };
 }
@@ -272,7 +311,11 @@ function toPublicReview(review: {
  * Saves a car only after the user has confirmed the registration fields.
  * Passport and PESEL stay out of the public catalog mapping above.
  */
-export async function createCarFromUpload(owner: AuthOwner, upload: CarUpload) {
+export async function createCarFromUpload(
+  owner: AuthOwner,
+  upload: CarUpload,
+  accessToken: string,
+) {
   if (upload.rodoAccepted !== true) {
     throw new CarUploadError("Нужно согласие на хранение данных по RODO", 400);
   }
@@ -293,13 +336,13 @@ export async function createCarFromUpload(owner: AuthOwner, upload: CarUpload) {
       upload.registrationBack.bytes,
     );
     const passportFile = await storePhoto(dir, "owner-passport", upload.ownerPassport.bytes);
-    const carFile = upload.carPhoto
-      ? await storePhoto(dir, "car", upload.carPhoto.bytes)
-      : null;
-    const prefix = `uploads/${uploadId}`;
     const fields = upload.registration;
+    const generate = canGenerateFromIdentity(fields.make, fields.model, fields.year);
+    const carFile =
+      !generate && upload.carPhoto ? await storePhoto(dir, "car", upload.carPhoto.bytes) : null;
+    const prefix = `uploads/${uploadId}`;
     await ensureRegistrationAvailable(fields.registrationNumber);
-    return await prisma.car.create({
+    const created = await prisma.car.create({
       data: {
         ownerId: owner.id,
         make: fields.make,
@@ -332,10 +375,112 @@ export async function createCarFromUpload(owner: AuthOwner, upload: CarUpload) {
         rodoAcceptedAt: new Date(),
       },
     });
+    if (!generate) {
+      return created;
+    }
+    try {
+      return await fillCatalogPhotos(created, accessToken);
+    } catch (error) {
+      console.error(error instanceof Error ? error.message : "photo generation failed");
+      const saved = await prisma.car.findUnique({ where: { id: created.id } });
+      const kept = saved ?? created;
+      const ready = [kept.photoFront, kept.photoSide, kept.photoRear, kept.photoInterior].some(
+        isRemotePhoto,
+      );
+      if (ready) {
+        return kept;
+      }
+      return Object.assign(kept, {
+        photoWarning: "Автомобиль сохранён, но фото не сгенерировались",
+      });
+    }
   } catch (error) {
     await rm(dir, { recursive: true, force: true });
     throw error;
   }
+}
+
+async function referenceImage(stored: string | null): Promise<GeneratedImage | undefined> {
+  if (!stored) {
+    return undefined;
+  }
+  try {
+    if (isRemotePhoto(stored)) {
+      const response = await fetch(stored);
+      if (!response.ok) {
+        return undefined;
+      }
+      const header = response.headers.get("content-type")?.split(";")[0]?.trim();
+      const mediaType = header === "image/png" || header === "image/webp" ? header : "image/jpeg";
+      return { bytes: Buffer.from(await response.arrayBuffer()), mediaType };
+    }
+    const bytes = await readFile(absoluteStoredPhoto(stored));
+    const mediaType = photoMediaType(bytes);
+    return mediaType ? { bytes, mediaType } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Fills only empty angles. An existing photo, local or remote, is left as it is. */
+async function fillCatalogPhotos<
+  T extends {
+    id: string;
+    ownerId: string;
+    make: string;
+    model: string;
+    year: number;
+    photoFront: string | null;
+    photoSide: string | null;
+    photoRear: string | null;
+    photoInterior: string | null;
+  },
+>(car: T, accessToken: string): Promise<T> {
+  const current: Record<CatalogAngle, string | null> = {
+    front: car.photoFront,
+    side: car.photoSide,
+    rear: car.photoRear,
+    interior: car.photoInterior,
+  };
+  if (CATALOG_ANGLES.every((slot) => current[slot])) {
+    return car;
+  }
+  let reference = await referenceImage(current.front);
+  for (const slot of CATALOG_ANGLES) {
+    if (current[slot]) {
+      continue;
+    }
+    const image = await generateCatalogAngle(
+      slot,
+      car.make,
+      car.model,
+      car.year,
+      slot === "front" ? undefined : reference,
+    );
+    if (slot === "front") {
+      reference = image;
+    }
+    const url = await uploadCatalogPhoto(
+      accessToken,
+      car.ownerId,
+      car.id,
+      slot,
+      image.bytes,
+      image.mediaType,
+    );
+    current[slot] = url;
+    await prisma.car.update({
+      where: { id: car.id },
+      data: { [SLOT_COLUMN[slot]]: url },
+    });
+  }
+  return {
+    ...car,
+    photoFront: current.front,
+    photoSide: current.side,
+    photoRear: current.rear,
+    photoInterior: current.interior,
+  };
 }
 
 export const PHOTO_SLOTS = ["front", "side", "rear", "interior"] as const;
@@ -389,8 +534,17 @@ export async function ensureRegistrationAvailable(
   }
 }
 
-export async function removeStoredFile(stored: string | null | undefined): Promise<void> {
+export async function removeStoredFile(
+  stored: string | null | undefined,
+  accessToken?: string,
+): Promise<void> {
   if (!stored) {
+    return;
+  }
+  if (isRemotePhoto(stored)) {
+    if (accessToken) {
+      await deleteRemotePhoto(accessToken, stored);
+    }
     return;
   }
   await rm(absoluteStoredPhoto(stored), { force: true });

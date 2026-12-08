@@ -336,6 +336,7 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
   }
 
   const owner = await requireOwner(req);
+  const accessToken = bearerToken(req) ?? "";
   const upload = await parseUpload(req);
   if (upload.fields.rodoAccepted !== "true") {
     throw new CarUploadError("Нужно согласие на хранение данных по RODO", 400);
@@ -373,14 +374,18 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
   if (carPhoto) {
     requirePhoto(carPhoto, "Фото автомобиля должно быть JPEG, PNG или WebP");
   }
-  const car = await createCarFromUpload(owner, {
-    registrationFront: front,
-    registrationBack: back,
-    ownerPassport: passport,
-    ...(carPhoto ? { carPhoto } : {}),
-    rodoAccepted: true,
-    registration: confirmedFromFields(upload.fields),
-  });
+  const car = await createCarFromUpload(
+    owner,
+    {
+      registrationFront: front,
+      registrationBack: back,
+      ownerPassport: passport,
+      ...(carPhoto ? { carPhoto } : {}),
+      rodoAccepted: true,
+      registration: confirmedFromFields(upload.fields),
+    },
+    accessToken,
+  );
   sendJson(res, 201, car);
 }
 
@@ -408,6 +413,8 @@ export function startCarsApi() {
       }
     });
   });
+  server.headersTimeout = 60_000;
+  server.requestTimeout = 600_000;
   server.listen(PORT, "127.0.0.1", () => {
     console.log(`cars api http://127.0.0.1:${PORT}`);
   });

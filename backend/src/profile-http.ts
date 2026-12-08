@@ -13,6 +13,7 @@ import {
   type AuthOwner,
   type PhotoSlot,
 } from "./cars-http";
+import { isRemotePhoto } from "./photo-storage";
 import { confirmedFromFields } from "./registration-recognition";
 import { decodePesel, normalizeNip } from "./pesel";
 
@@ -98,6 +99,7 @@ export type OwnerCar = {
   qrId: string | null;
   promotion: "Не подключено";
   photos: PhotoSlot[];
+  photoUrls: Record<PhotoSlot, string | null>;
   reviews: Array<{
     id: string;
     rating: number;
@@ -118,6 +120,10 @@ function clean(value: string): string {
 
 function text(value: string | null | undefined): string {
   return value ?? "";
+}
+
+function remotePhoto(stored: string | null): string | null {
+  return isRemotePhoto(stored) ? stored : null;
 }
 
 function isUniqueConflict(error: unknown): boolean {
@@ -213,6 +219,12 @@ function toOwnerCar(car: StoredCar): OwnerCar {
     qrId: car.qrId,
     promotion: "Не подключено",
     photos: (Object.keys(SLOT_FIELD) as PhotoSlot[]).filter((slot) => Boolean(car[SLOT_FIELD[slot]])),
+    photoUrls: {
+      front: remotePhoto(car.photoFront),
+      side: remotePhoto(car.photoSide),
+      rear: remotePhoto(car.photoRear),
+      interior: remotePhoto(car.photoInterior),
+    },
     reviews: car.reviews.map((review) => ({
       id: review.id,
       rating: review.rating,
@@ -441,7 +453,11 @@ function storedFiles(car: StoredCar): Array<string | null> {
   ];
 }
 
-export async function deleteOwnCar(ownerId: string, carId: string): Promise<void> {
+export async function deleteOwnCar(
+  ownerId: string,
+  carId: string,
+  accessToken: string,
+): Promise<void> {
   const car = await ownCar(ownerId, carId);
   const files = storedFiles(car);
   await prisma.$transaction(async (tx) => {
@@ -449,10 +465,16 @@ export async function deleteOwnCar(ownerId: string, carId: string): Promise<void
     await tx.inspection.deleteMany({ where: { carId } });
     await tx.car.delete({ where: { id: carId } });
   });
-  await Promise.all(files.map((file) => removeStoredFile(file).catch(() => undefined)));
+  await Promise.all(files.map((file) => removeStoredFile(file, accessToken).catch(() => undefined)));
 }
 
-export async function addCarPhoto(ownerId: string, carId: string, slot: PhotoSlot, bytes: Buffer) {
+export async function addCarPhoto(
+  ownerId: string,
+  carId: string,
+  slot: PhotoSlot,
+  bytes: Buffer,
+  accessToken: string,
+) {
   const car = await ownCar(ownerId, carId);
   const previous = car[SLOT_FIELD[slot]];
   const stored = await writeSlotPhoto(carId, slot, bytes);
@@ -461,19 +483,24 @@ export async function addCarPhoto(ownerId: string, carId: string, slot: PhotoSlo
     data: { [SLOT_FIELD[slot]]: stored },
   });
   if (previous && previous !== stored) {
-    await removeStoredFile(previous).catch(() => undefined);
+    await removeStoredFile(previous, accessToken).catch(() => undefined);
   }
   return toOwnerCar(await ownCar(ownerId, carId));
 }
 
-export async function deleteCarPhoto(ownerId: string, carId: string, slot: PhotoSlot) {
+export async function deleteCarPhoto(
+  ownerId: string,
+  carId: string,
+  slot: PhotoSlot,
+  accessToken: string,
+) {
   const car = await ownCar(ownerId, carId);
   const previous = car[SLOT_FIELD[slot]];
   await prisma.car.update({
     where: { id: carId },
     data: { [SLOT_FIELD[slot]]: null },
   });
-  await removeStoredFile(previous).catch(() => undefined);
+  await removeStoredFile(previous, accessToken).catch(() => undefined);
   return toOwnerCar(await ownCar(ownerId, carId));
 }
 
@@ -487,7 +514,7 @@ export async function readCarPhoto(
   }
   const car = await ownCar(ownerId, carId);
   const stored = car[SLOT_FIELD[slot]];
-  if (!stored) {
+  if (!stored || isRemotePhoto(stored)) {
     throw new ProfileError("Фото нет", 404);
   }
   const bytes = await readFile(absoluteStoredPhoto(stored));
@@ -530,7 +557,7 @@ export async function deleteAccount(owner: AuthOwner, token: string, confirm: st
     }
     await tx.user.deleteMany({ where: { id: owner.id } });
   });
-  await Promise.all(files.map((file) => removeStoredFile(file).catch(() => undefined)));
+  await Promise.all(files.map((file) => removeStoredFile(file, token).catch(() => undefined)));
   await deleteAuthUser(token);
 }
 
@@ -708,13 +735,13 @@ export async function dispatchProfile(
     if (body.confirm !== true) {
       throw new ProfileError("Подтвердите удаление автомобиля", 400);
     }
-    await deleteOwnCar(owner.id, route.id);
+    await deleteOwnCar(owner.id, route.id, token);
     sendJson(res, 200, { deleted: true });
     return;
   }
   if (route.name === "photos" && req.method === "POST") {
     const upload = await readPhoto(req);
-    sendJson(res, 200, await addCarPhoto(owner.id, route.id, upload.slot, upload.bytes));
+    sendJson(res, 200, await addCarPhoto(owner.id, route.id, upload.slot, upload.bytes, token));
     return;
   }
   if (route.name === "photo" && req.method === "GET") {
@@ -730,7 +757,7 @@ export async function dispatchProfile(
     if (!isPhotoSlot(route.slot)) {
       throw new ProfileError("Неизвестный ракурс", 400);
     }
-    sendJson(res, 200, await deleteCarPhoto(owner.id, route.id, route.slot));
+    sendJson(res, 200, await deleteCarPhoto(owner.id, route.id, route.slot, token));
     return;
   }
   req.resume();

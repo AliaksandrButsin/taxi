@@ -61,12 +61,15 @@ export type CatalogCar = {
   vehicleUse: string | null;
 };
 
-export type CarDetail = CatalogCar & {
-  photos: PhotoAngle[];
-  reviews: Review[];
+export type GalleryPhoto = {
+  angle: string;
+  url: string | null;
 };
 
-const sharedPhotos = PHOTO_ANGLES;
+export type CarDetail = CatalogCar & {
+  photos: GalleryPhoto[];
+  reviews: Review[];
+};
 
 export const cars: Car[] = [
   {
@@ -243,7 +246,7 @@ export function getCarDetail(id: string): CarDetail | undefined {
   }
   return {
     ...toCatalogCar(car),
-    photos: [...sharedPhotos],
+    photos: PHOTO_ANGLES.map((angle) => ({ angle, url: null })),
     reviews: listReviewsForCar(car.id),
   };
 }

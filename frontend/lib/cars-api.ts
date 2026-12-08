@@ -19,6 +19,7 @@ export type CreatedCar = {
   registrationCertificatePhoto: string;
   ownerPassportPhoto: string;
   photoFront: string | null;
+  photoWarning?: string;
 };
 
 export async function createCar(token: string, form: FormData): Promise<CreatedCar> {

@@ -177,7 +177,8 @@ export default function AddCarForm() {
     setPending("save");
     try {
       const car = await createCar(token, body);
-      router.push(`/catalog?added=${encodeURIComponent(car.id)}`);
+      const photos = car.photoWarning ? "&photos=failed" : "";
+      router.push(`/catalog?added=${encodeURIComponent(car.id)}${photos}`);
       router.refresh();
     } catch (saveError) {
       setError(
@@ -329,7 +330,7 @@ export default function AddCarForm() {
               disabled={pending !== null}
               className="rounded-full bg-stone-900 px-5 py-3 text-sm font-medium text-white hover:bg-stone-700 disabled:opacity-60"
             >
-              {pending === "save" ? "Сохраняем…" : "Подтвердить и сохранить"}
+              {pending === "save" ? "Сохраняем и генерируем фото…" : "Подтвердить и сохранить"}
             </button>
             <button
               type="button"

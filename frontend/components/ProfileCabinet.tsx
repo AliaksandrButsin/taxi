@@ -108,7 +108,12 @@ export default function ProfileCabinet() {
     };
   }, [router]);
 
-  const photoKey = cars.map((car) => `${car.id}:${car.photos.join(",")}`).join("|");
+  const photoKey = cars
+    .map(
+      (car) =>
+        `${car.id}:${car.photos.join(",")}:${car.photoUrls ? Object.values(car.photoUrls).join(",") : ""}`,
+    )
+    .join("|");
 
   useEffect(() => {
     let cancelled = false;
@@ -121,6 +126,9 @@ export default function ProfileCabinet() {
       const next: Record<string, string> = {};
       for (const car of cars) {
         for (const slot of car.photos) {
+          if (car.photoUrls?.[slot]) {
+            continue;
+          }
           const response = await fetch(carPhotoPath(car.id, slot), {
             headers: { Authorization: `Bearer ${token}` },
           });
@@ -520,7 +528,7 @@ export default function ProfileCabinet() {
                         <h4 className="text-sm font-medium">Фото</h4>
                         <ul className="mt-3 grid grid-cols-2 gap-3 md:grid-cols-4">
                           {SLOTS.map(([slot, label]) => {
-                            const url = photos[`${car.id}:${slot}`];
+                            const url = car.photoUrls?.[slot] ?? photos[`${car.id}:${slot}`];
                             return (
                               <li key={slot} className="rounded-2xl border border-stone-200 p-3 text-sm">
                                 <p>{label}</p>

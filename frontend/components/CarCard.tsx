@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import CarQr from "@/components/CarQr";
 import RequestButton from "@/components/RequestButton";
 import { getCar, getCarReviews } from "@/lib/catalog-api";
-import { photoAngles, type CarDetail, type Review } from "@/lib/cars";
+import { PHOTO_ANGLES, type CarDetail, type Review } from "@/lib/cars";
 
 type LoadState = "loading" | "ready" | "missing" | "error";
 
@@ -73,12 +73,18 @@ export default function CarCard({ id }: { id: string }) {
           Фото генерируются в одном стиле и на одном фоне.
         </p>
         <ul className="mt-4 grid grid-cols-2 gap-3 md:grid-cols-4">
-          {(shownCar?.photos ?? photoAngles).map((angle) => (
+          {(shownCar?.photos ?? PHOTO_ANGLES.map((angle) => ({ angle, url: null }))).map((photo) => (
             <li
-              key={angle}
-              className="flex h-36 items-end rounded-2xl border border-stone-200 bg-stone-200 p-3 text-sm text-stone-700"
+              key={photo.angle}
+              className="overflow-hidden rounded-2xl border border-stone-200 bg-stone-200"
             >
-              {angle}
+              {photo.url ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={photo.url} alt={photo.angle} className="h-36 w-full object-cover" />
+              ) : (
+                <div className="h-36" />
+              )}
+              <p className="bg-white px-3 py-2 text-sm text-stone-700">{photo.angle}</p>
             </li>
           ))}
         </ul>
