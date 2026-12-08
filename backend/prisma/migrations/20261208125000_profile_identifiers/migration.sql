@@ -1,0 +1,8 @@
+-- AlterTable
+ALTER TABLE "User" ADD COLUMN "pesel" TEXT;
+ALTER TABLE "User" ADD COLUMN "nip" TEXT;
+ALTER TABLE "User" ADD COLUMN "vatStatus" TEXT;
+ALTER TABLE "User" ADD COLUMN "vatName" TEXT;
+ALTER TABLE "User" ADD COLUMN "vatAddress" TEXT;
+ALTER TABLE "User" ADD COLUMN "vatRegon" TEXT;
+ALTER TABLE "User" ADD COLUMN "vatFetchedAt" TIMESTAMP(3);

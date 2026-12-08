@@ -332,3 +332,42 @@ export async function createCarFromUpload(owner: AuthOwner, upload: CarUpload) {
     throw error;
   }
 }
+
+export const PHOTO_SLOTS = ["front", "side", "rear", "interior"] as const;
+export type PhotoSlot = (typeof PHOTO_SLOTS)[number];
+
+export function isPhotoSlot(value: string): value is PhotoSlot {
+  return (PHOTO_SLOTS as readonly string[]).includes(value);
+}
+
+export function absoluteStoredPhoto(stored: string): string {
+  const backendRoot = path.resolve(path.join(__dirname, ".."));
+  const uploads = path.resolve(backendRoot, "uploads");
+  const full = path.resolve(backendRoot, stored);
+  if (full !== uploads && !full.startsWith(`${uploads}${path.sep}`)) {
+    throw new CarUploadError("Некорректный путь фото", 400);
+  }
+  return full;
+}
+
+export async function writeSlotPhoto(carId: string, slot: PhotoSlot, bytes: Buffer): Promise<string> {
+  if (!/^[a-z0-9]+$/i.test(carId)) {
+    throw new CarUploadError("Некорректный автомобиль", 400);
+  }
+  const kind = imageKind(bytes);
+  if (!kind) {
+    throw new CarUploadError("Нужны фотографии JPEG, PNG или WebP", 400);
+  }
+  const dir = path.join(uploadsRoot(), "cars", carId);
+  await mkdir(dir, { recursive: true });
+  const filename = `${slot}.${kind}`;
+  await writeFile(path.join(dir, filename), bytes);
+  return `uploads/cars/${carId}/${filename}`;
+}
+
+export async function removeStoredFile(stored: string | null | undefined): Promise<void> {
+  if (!stored) {
+    return;
+  }
+  await rm(absoluteStoredPhoto(stored), { force: true });
+}

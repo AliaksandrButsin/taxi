@@ -40,6 +40,9 @@ export default function AuthNav() {
 
   return (
     <>
+      <Link href="/profile" className="hover:text-amber-800">
+        Кабинет
+      </Link>
       <Link href="/add-car" className="hover:text-amber-800">
         Добавить авто
       </Link>

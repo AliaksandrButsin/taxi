@@ -33,6 +33,15 @@ model User {
   /// driver, owner. Empty for a legal entity.
   roles          String[]
   companyName    String?
+  /// Account PESEL for an individual. Not shown in the public catalog.
+  pesel          String?
+  /// Account NIP for a legal entity.
+  nip            String?
+  vatStatus      String?
+  vatName        String?
+  vatAddress     String?
+  vatRegon       String?
+  vatFetchedAt   DateTime?
   /// мойка, шиномонтаж, осмотр, озонация. Empty for an individual.
   services       String[]
   stationAddress String?

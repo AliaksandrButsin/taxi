@@ -15,6 +15,7 @@ import {
   confirmedFromFields,
   recognizePolishRegistration,
 } from "./registration-recognition";
+import { ProfileError, dispatchProfile } from "./profile-http";
 
 const PORT = Number(process.env.PORT ?? "4000");
 const MAX_FILE_BYTES = 5 * 1024 * 1024;
@@ -78,7 +79,7 @@ function applyCors(req: IncomingMessage, res: ServerResponse): void {
     res.setHeader("Vary", "Origin");
   }
   res.setHeader("Access-Control-Allow-Headers", "Authorization, Content-Type");
-  res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+  res.setHeader("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS");
 }
 
 function sendJson(res: ServerResponse, status: number, body: unknown): void {
@@ -239,11 +240,14 @@ function requirePhoto(photo: PhotoUpload | undefined, message: string): PhotoUpl
   return photo;
 }
 
-async function requireOwner(req: IncomingMessage): Promise<AuthOwner> {
+async function requireOwner(
+  req: IncomingMessage,
+  message = "Войдите, чтобы добавить автомобиль",
+): Promise<AuthOwner> {
   const token = bearerToken(req);
   if (!token) {
     req.resume();
-    throw new CarUploadError("Войдите, чтобы добавить автомобиль", 401);
+    throw new CarUploadError(message, 401);
   }
   const owner = await supabaseUser(token);
   if (!owner) {
@@ -278,6 +282,17 @@ async function handleGet(route: CarsRoute, res: ServerResponse): Promise<void> {
 async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
   applyCors(req, res);
   const pathname = new URL(req.url ?? "/", "http://127.0.0.1").pathname;
+  if (pathname === "/api/profile" || pathname.startsWith("/api/profile/")) {
+    if (req.method === "OPTIONS") {
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+    const token = bearerToken(req) ?? "";
+    const owner = await requireOwner(req, "Войдите, чтобы открыть кабинет");
+    await dispatchProfile(req, res, pathname, owner, token);
+    return;
+  }
   const route = carsRoute(pathname);
   if (!route) {
     req.resume();
@@ -365,7 +380,11 @@ export function startCarsApi() {
   }
   const server = createServer((req, res) => {
     handle(req, res).catch((error: unknown) => {
-      if (error instanceof CarUploadError || error instanceof RegistrationError) {
+      if (
+        error instanceof CarUploadError ||
+        error instanceof RegistrationError ||
+        error instanceof ProfileError
+      ) {
         sendJson(res, error.status, { error: error.message });
         return;
       }

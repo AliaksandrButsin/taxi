@@ -1,0 +1,735 @@
+import { readFile } from "fs/promises";
+import { IncomingMessage, ServerResponse } from "http";
+import Busboy from "busboy";
+import type { CarClass } from "@prisma/client";
+import {
+  absoluteStoredPhoto,
+  isPhotoSlot,
+  photoMediaType,
+  prisma,
+  removeStoredFile,
+  writeSlotPhoto,
+  type AuthOwner,
+  type PhotoSlot,
+} from "./cars-http";
+import { confirmedFromFields } from "./registration-recognition";
+import { decodePesel, normalizeNip } from "./pesel";
+
+const VAT_SEARCH = "https://wykazpodatnikowvat.mf.gov.pl/api/search/nip";
+const MAX_JSON_BYTES = 100_000;
+const MAX_PHOTO_BYTES = 5 * 1024 * 1024;
+
+const CLASS_LABEL: Record<CarClass, "эконом" | "регуляр" | "первый"> = {
+  economy: "эконом",
+  regular: "регуляр",
+  first: "первый",
+};
+
+const SLOT_FIELD = {
+  front: "photoFront",
+  side: "photoSide",
+  rear: "photoRear",
+  interior: "photoInterior",
+} as const;
+
+const CAR_FIELDS = [
+  "year",
+  "ownerName",
+  "pesel",
+  "postalCode",
+  "city",
+  "street",
+  "building",
+  "secondOwnerName",
+  "secondPesel",
+  "secondPostalCode",
+  "secondCity",
+  "secondStreet",
+  "secondBuilding",
+  "registrationNumber",
+  "make",
+  "vehicleType",
+  "model",
+  "vin",
+  "vehicleUse",
+] as const;
+
+export class ProfileError extends Error {
+  readonly status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.status = status;
+  }
+}
+
+type VatCard = {
+  name: string;
+  status: string;
+  address: string;
+  regon: string;
+};
+
+export type OwnerCar = {
+  id: string;
+  make: string;
+  model: string;
+  year: string;
+  vin: string;
+  ownerName: string;
+  registrationNumber: string;
+  vehicleType: string;
+  pesel: string;
+  postalCode: string;
+  city: string;
+  street: string;
+  building: string;
+  secondOwnerName: string;
+  secondPesel: string;
+  secondPostalCode: string;
+  secondCity: string;
+  secondStreet: string;
+  secondBuilding: string;
+  twoOwners: boolean;
+  vehicleUse: string;
+  carClass: "эконом" | "регуляр" | "первый" | null;
+  certificate: string;
+  qrId: string | null;
+  promotion: "Не подключено";
+  photos: PhotoSlot[];
+  reviews: Array<{
+    id: string;
+    rating: number;
+    text: string;
+    reviewer: string;
+    createdAt: string;
+  }>;
+};
+
+function sendJson(res: ServerResponse, status: number, body: unknown): void {
+  res.writeHead(status, { "Content-Type": "application/json; charset=utf-8" });
+  res.end(JSON.stringify(body));
+}
+
+function clean(value: string): string {
+  return value.trim().replace(/\s+/g, " ");
+}
+
+function text(value: string | null | undefined): string {
+  return value ?? "";
+}
+
+function isUniqueConflict(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    (error as { code: string }).code === "P2002"
+  );
+}
+
+function peselMessage(reason: "incomplete" | "date" | "checksum"): string {
+  if (reason === "date") {
+    return "Дата в PESEL некорректна";
+  }
+  if (reason === "checksum") {
+    return "Контрольная цифра PESEL не сходится";
+  }
+  return "PESEL состоит из 11 цифр";
+}
+
+type StoredCar = {
+  id: string;
+  ownerId: string;
+  make: string;
+  model: string;
+  year: number;
+  vin: string;
+  ownerName: string;
+  registrationNumber: string | null;
+  vehicleType: string | null;
+  pesel: string | null;
+  ownerPostalCode: string | null;
+  ownerCity: string | null;
+  ownerStreet: string | null;
+  ownerBuilding: string | null;
+  secondOwnerName: string | null;
+  secondOwnerPesel: string | null;
+  secondOwnerPostalCode: string | null;
+  secondOwnerCity: string | null;
+  secondOwnerStreet: string | null;
+  secondOwnerBuilding: string | null;
+  twoOwners: boolean;
+  vehicleUse: string | null;
+  carClass: CarClass | null;
+  qrId: string | null;
+  photoFront: string | null;
+  photoSide: string | null;
+  photoRear: string | null;
+  photoInterior: string | null;
+  registrationCertificatePhoto: string;
+  registrationCertificateBackPhoto: string | null;
+  ownerPassportPhoto: string;
+  inspections: { assignedClass: CarClass; stationAddress: string }[];
+  reviews: {
+    id: string;
+    rating: number;
+    text: string;
+    reviewer: string;
+    createdAt: Date;
+  }[];
+};
+
+function toOwnerCar(car: StoredCar): OwnerCar {
+  const inspection = car.inspections[0];
+  const assigned = inspection ? CLASS_LABEL[inspection.assignedClass] : null;
+  return {
+    id: car.id,
+    make: car.make,
+    model: car.model,
+    year: car.year > 0 ? String(car.year) : "",
+    vin: car.vin,
+    ownerName: car.ownerName,
+    registrationNumber: text(car.registrationNumber),
+    vehicleType: text(car.vehicleType),
+    pesel: text(car.pesel),
+    postalCode: text(car.ownerPostalCode),
+    city: text(car.ownerCity),
+    street: text(car.ownerStreet),
+    building: text(car.ownerBuilding),
+    secondOwnerName: text(car.secondOwnerName),
+    secondPesel: text(car.secondOwnerPesel),
+    secondPostalCode: text(car.secondOwnerPostalCode),
+    secondCity: text(car.secondOwnerCity),
+    secondStreet: text(car.secondOwnerStreet),
+    secondBuilding: text(car.secondOwnerBuilding),
+    twoOwners: car.twoOwners,
+    vehicleUse: car.vehicleUse ?? "Авто для регистрации в такси",
+    carClass: car.carClass ? CLASS_LABEL[car.carClass] : null,
+    certificate: inspection
+      ? `Осмотр пройден, класс ${assigned}. ${inspection.stationAddress}`
+      : "Ожидает осмотр",
+    qrId: car.qrId,
+    promotion: "Не подключено",
+    photos: (Object.keys(SLOT_FIELD) as PhotoSlot[]).filter((slot) => Boolean(car[SLOT_FIELD[slot]])),
+    reviews: car.reviews.map((review) => ({
+      id: review.id,
+      rating: review.rating,
+      text: review.text,
+      reviewer: review.reviewer,
+      createdAt: review.createdAt.toISOString(),
+    })),
+  };
+}
+
+const carInclude = {
+  inspections: { orderBy: { inspectedAt: "desc" as const }, take: 1 },
+  reviews: { orderBy: { createdAt: "desc" as const } },
+};
+
+async function ownCar(ownerId: string, carId: string): Promise<StoredCar> {
+  const car = await prisma.car.findUnique({ where: { id: carId }, include: carInclude });
+  if (!car || car.ownerId !== ownerId) {
+    throw new ProfileError("Автомобиль не найден", 404);
+  }
+  return car;
+}
+
+export async function getProfile(owner: AuthOwner) {
+  const user = await prisma.user.findUnique({ where: { id: owner.id } });
+  const cars = await prisma.car.findMany({
+    where: { ownerId: owner.id },
+    orderBy: { createdAt: "desc" },
+    include: carInclude,
+  });
+  const decoded = user?.pesel ? decodePesel(user.pesel) : null;
+  return {
+    id: owner.id,
+    email: owner.email,
+    kind: user?.kind ?? null,
+    fullName: text(user?.fullName),
+    pesel: text(user?.pesel),
+    peselInfo: decoded && decoded.ok ? { birthDate: decoded.birthDate, sex: decoded.sex } : null,
+    nip: text(user?.nip),
+    companyName: text(user?.companyName),
+    vat:
+      user?.vatFetchedAt === null || user?.vatFetchedAt === undefined
+        ? null
+        : {
+            name: text(user.vatName),
+            status: text(user.vatStatus),
+            address: text(user.vatAddress),
+            regon: text(user.vatRegon),
+          },
+    cars: cars.map(toOwnerCar),
+  };
+}
+
+function requireString(body: Record<string, unknown>, name: string): string {
+  const value = body[name];
+  if (typeof value !== "string") {
+    throw new ProfileError("Некорректные данные", 400);
+  }
+  return value;
+}
+
+export async function saveProfile(owner: AuthOwner, body: Record<string, unknown>) {
+  const kind = requireString(body, "kind");
+  if (kind !== "individual" && kind !== "legal_entity") {
+    throw new ProfileError("Выберите тип: физлицо или юрлицо", 400);
+  }
+  const peselInput = clean(requireString(body, "pesel"));
+  let pesel: string | null = null;
+  if (peselInput) {
+    const decoded = decodePesel(peselInput);
+    if (!decoded.ok) {
+      throw new ProfileError(peselMessage(decoded.reason), 400);
+    }
+    pesel = peselInput.replace(/\D/g, "");
+  }
+  const nipInput = clean(requireString(body, "nip"));
+  const nip = nipInput ? normalizeNip(nipInput) : null;
+  if (nipInput && !nip) {
+    throw new ProfileError("NIP некорректный", 400);
+  }
+  const data = {
+    kind: kind as "individual" | "legal_entity",
+    fullName: clean(requireString(body, "fullName")) || null,
+    companyName: clean(requireString(body, "companyName")) || null,
+    pesel,
+    nip,
+  };
+  const existing = await prisma.user.findUnique({ where: { id: owner.id } });
+  if (!existing) {
+    const created = {
+      id: owner.id,
+      roles: kind === "individual" ? ["owner"] : [],
+      ...data,
+    };
+    try {
+      await prisma.user.create({
+        data: owner.email ? { ...created, email: owner.email } : created,
+      });
+    } catch (error) {
+      if (!isUniqueConflict(error)) {
+        throw error;
+      }
+      await prisma.user.create({ data: created });
+    }
+  } else {
+    await prisma.user.update({ where: { id: owner.id }, data });
+  }
+  return getProfile(owner);
+}
+
+function warsawDate(): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Europe/Warsaw",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date());
+}
+
+export function parseVatSubject(payload: unknown): VatCard | null {
+  if (!payload || typeof payload !== "object") {
+    return null;
+  }
+  const subject = (payload as { result?: { subject?: unknown } }).result?.subject;
+  if (!subject || typeof subject !== "object") {
+    return null;
+  }
+  const row = subject as Record<string, unknown>;
+  const name = typeof row.name === "string" ? row.name.trim() : "";
+  if (!name) {
+    return null;
+  }
+  return {
+    name,
+    status: typeof row.statusVat === "string" ? row.statusVat : "",
+    address: typeof row.residenceAddress === "string" ? row.residenceAddress : "",
+    regon: typeof row.regon === "string" ? row.regon : "",
+  };
+}
+
+export async function lookupVat(owner: AuthOwner, rawNip: string) {
+  const nip = normalizeNip(rawNip);
+  if (!nip) {
+    throw new ProfileError("NIP некорректный", 400);
+  }
+  const user = await prisma.user.findUnique({ where: { id: owner.id } });
+  if (!user || user.kind !== "legal_entity") {
+    throw new ProfileError("Подтягивание данных VAT доступно для юрлица", 400);
+  }
+  const url = `${VAT_SEARCH}/${nip}?date=${warsawDate()}`;
+  let response: Response;
+  try {
+    response = await fetch(url, { signal: AbortSignal.timeout(15_000) });
+  } catch {
+    throw new ProfileError("Белый список VAT не ответил", 502);
+  }
+  if (!response.ok) {
+    throw new ProfileError("Белый список VAT не ответил", 502);
+  }
+  const subject = parseVatSubject(await response.json().catch(() => null));
+  if (!subject) {
+    return { found: false as const, nip };
+  }
+  await prisma.user.update({
+    where: { id: owner.id },
+    data: {
+      nip,
+      companyName: subject.name,
+      vatName: subject.name,
+      vatStatus: subject.status,
+      vatAddress: subject.address,
+      vatRegon: subject.regon,
+      vatFetchedAt: new Date(),
+    },
+  });
+  return { found: true as const, nip, ...subject };
+}
+
+export async function updateOwnCar(ownerId: string, carId: string, body: Record<string, unknown>) {
+  await ownCar(ownerId, carId);
+  const fields: Record<string, string> = {};
+  for (const name of CAR_FIELDS) {
+    fields[name] = requireString(body, name);
+  }
+  const confirmed = confirmedFromFields(fields);
+  await prisma.car.update({
+    where: { id: carId },
+    data: {
+      make: confirmed.make,
+      model: confirmed.model,
+      year: confirmed.year,
+      vin: confirmed.vin,
+      ownerName: confirmed.ownerName,
+      registrationNumber: confirmed.registrationNumber,
+      vehicleType: confirmed.vehicleType,
+      pesel: confirmed.pesel,
+      ownerPostalCode: confirmed.ownerPostalCode,
+      ownerCity: confirmed.ownerCity,
+      ownerStreet: confirmed.ownerStreet,
+      ownerBuilding: confirmed.ownerBuilding,
+      secondOwnerName: confirmed.secondOwnerName,
+      secondOwnerPesel: confirmed.secondOwnerPesel,
+      secondOwnerPostalCode: confirmed.secondOwnerPostalCode,
+      secondOwnerCity: confirmed.secondOwnerCity,
+      secondOwnerStreet: confirmed.secondOwnerStreet,
+      secondOwnerBuilding: confirmed.secondOwnerBuilding,
+      twoOwners: confirmed.twoOwners,
+      vehicleUse: confirmed.vehicleUse,
+      confirmedByUser: true,
+    },
+  });
+  return toOwnerCar(await ownCar(ownerId, carId));
+}
+
+function storedFiles(car: StoredCar): Array<string | null> {
+  return [
+    car.registrationCertificatePhoto,
+    car.registrationCertificateBackPhoto,
+    car.ownerPassportPhoto,
+    car.photoFront,
+    car.photoSide,
+    car.photoRear,
+    car.photoInterior,
+  ];
+}
+
+export async function deleteOwnCar(ownerId: string, carId: string): Promise<void> {
+  const car = await ownCar(ownerId, carId);
+  const files = storedFiles(car);
+  await prisma.$transaction(async (tx) => {
+    await tx.review.deleteMany({ where: { carId } });
+    await tx.inspection.deleteMany({ where: { carId } });
+    await tx.car.delete({ where: { id: carId } });
+  });
+  await Promise.all(files.map((file) => removeStoredFile(file).catch(() => undefined)));
+}
+
+export async function addCarPhoto(ownerId: string, carId: string, slot: PhotoSlot, bytes: Buffer) {
+  const car = await ownCar(ownerId, carId);
+  const previous = car[SLOT_FIELD[slot]];
+  const stored = await writeSlotPhoto(carId, slot, bytes);
+  await prisma.car.update({
+    where: { id: carId },
+    data: { [SLOT_FIELD[slot]]: stored },
+  });
+  if (previous && previous !== stored) {
+    await removeStoredFile(previous).catch(() => undefined);
+  }
+  return toOwnerCar(await ownCar(ownerId, carId));
+}
+
+export async function deleteCarPhoto(ownerId: string, carId: string, slot: PhotoSlot) {
+  const car = await ownCar(ownerId, carId);
+  const previous = car[SLOT_FIELD[slot]];
+  await prisma.car.update({
+    where: { id: carId },
+    data: { [SLOT_FIELD[slot]]: null },
+  });
+  await removeStoredFile(previous).catch(() => undefined);
+  return toOwnerCar(await ownCar(ownerId, carId));
+}
+
+export async function readCarPhoto(
+  ownerId: string,
+  carId: string,
+  slot: string,
+): Promise<{ bytes: Buffer; type: string }> {
+  if (!isPhotoSlot(slot)) {
+    throw new ProfileError("Неизвестный ракурс", 400);
+  }
+  const car = await ownCar(ownerId, carId);
+  const stored = car[SLOT_FIELD[slot]];
+  if (!stored) {
+    throw new ProfileError("Фото нет", 404);
+  }
+  const bytes = await readFile(absoluteStoredPhoto(stored));
+  return { bytes, type: photoMediaType(bytes) ?? "application/octet-stream" };
+}
+
+async function deleteAuthUser(token: string): Promise<void> {
+  const url = process.env.SUPABASE_URL;
+  const apiKey = process.env.SUPABASE_ANON_KEY;
+  if (!url || !apiKey) {
+    throw new ProfileError("Задайте SUPABASE_URL и SUPABASE_ANON_KEY", 500);
+  }
+  const response = await fetch(`${url.replace(/\/$/, "")}/auth/v1/user`, {
+    method: "DELETE",
+    headers: {
+      apikey: apiKey,
+      Authorization: `Bearer ${token}`,
+    },
+  });
+  if (!response.ok) {
+    throw new ProfileError(
+      "Данные кабинета удалены, но учётную запись входа отключить не удалось",
+      502,
+    );
+  }
+}
+
+export async function deleteAccount(owner: AuthOwner, token: string, confirm: string): Promise<void> {
+  if (confirm !== "УДАЛИТЬ") {
+    throw new ProfileError("Введите УДАЛИТЬ, чтобы удалить аккаунт", 400);
+  }
+  const cars = await prisma.car.findMany({ where: { ownerId: owner.id }, include: carInclude });
+  const files = cars.flatMap((car) => storedFiles(car));
+  await prisma.$transaction(async (tx) => {
+    const ids = cars.map((car) => car.id);
+    if (ids.length > 0) {
+      await tx.review.deleteMany({ where: { carId: { in: ids } } });
+      await tx.inspection.deleteMany({ where: { carId: { in: ids } } });
+      await tx.car.deleteMany({ where: { ownerId: owner.id } });
+    }
+    await tx.user.deleteMany({ where: { id: owner.id } });
+  });
+  await Promise.all(files.map((file) => removeStoredFile(file).catch(() => undefined)));
+  await deleteAuthUser(token);
+}
+
+function readJson(req: IncomingMessage): Promise<Record<string, unknown>> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    req.on("data", (chunk: Buffer) => {
+      size += chunk.length;
+      if (size > MAX_JSON_BYTES) {
+        reject(new ProfileError("Слишком большой запрос", 413));
+        req.resume();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on("end", () => {
+      if (size > MAX_JSON_BYTES) {
+        return;
+      }
+      if (chunks.length === 0) {
+        resolve({});
+        return;
+      }
+      try {
+        const parsed = JSON.parse(Buffer.concat(chunks).toString("utf8")) as unknown;
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+          reject(new ProfileError("Некорректные данные", 400));
+          return;
+        }
+        resolve(parsed as Record<string, unknown>);
+      } catch {
+        reject(new ProfileError("Некорректные данные", 400));
+      }
+    });
+    req.on("error", () => reject(new ProfileError("Не удалось прочитать запрос", 400)));
+  });
+}
+
+function readPhoto(req: IncomingMessage): Promise<{ slot: PhotoSlot; bytes: Buffer }> {
+  const contentType = req.headers["content-type"] ?? "";
+  if (!contentType.toLowerCase().includes("multipart/form-data")) {
+    return Promise.reject(new ProfileError("Ожидается фото", 415));
+  }
+  return new Promise((resolve, reject) => {
+    const parser = Busboy({
+      headers: req.headers,
+      limits: { files: 1, fileSize: MAX_PHOTO_BYTES, fields: 4, fieldSize: 40 },
+    });
+    let slot = "";
+    let bytes: Buffer[] | null = null;
+    let truncated = false;
+    let failed: ProfileError | null = null;
+    let settled = false;
+    const fail = (error: unknown) => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      reject(error instanceof Error ? error : new ProfileError("Не удалось прочитать фото", 400));
+    };
+    parser.on("field", (name, value) => {
+      if (name === "slot") {
+        slot = value;
+      }
+    });
+    parser.on("file", (name, stream) => {
+      if (name !== "photo" || bytes) {
+        stream.resume();
+        failed = new ProfileError("Нужно одно фото", 400);
+        return;
+      }
+      const chunks: Buffer[] = [];
+      bytes = chunks;
+      stream.on("limit", () => {
+        truncated = true;
+      });
+      stream.on("data", (chunk: Buffer) => chunks.push(chunk));
+    });
+    parser.on("error", (error: unknown) => fail(error));
+    parser.on("close", () => {
+      if (failed) {
+        fail(failed);
+        return;
+      }
+      if (truncated) {
+        fail(new ProfileError("Фото должно быть не больше 5 МБ", 413));
+        return;
+      }
+      if (!isPhotoSlot(slot) || !bytes) {
+        fail(new ProfileError("Выберите ракурс и фото", 400));
+        return;
+      }
+      if (settled) {
+        return;
+      }
+      settled = true;
+      resolve({ slot, bytes: Buffer.concat(bytes) });
+    });
+    req.pipe(parser);
+  });
+}
+
+type ProfileRoute =
+  | { name: "profile" }
+  | { name: "vat" }
+  | { name: "car"; id: string }
+  | { name: "photos"; id: string }
+  | { name: "photo"; id: string; slot: string };
+
+function matchProfile(pathname: string): ProfileRoute | null {
+  if (pathname === "/api/profile") {
+    return { name: "profile" };
+  }
+  if (pathname === "/api/profile/vat") {
+    return { name: "vat" };
+  }
+  const photo = /^\/api\/profile\/cars\/([^/]+)\/photos\/([^/]+)$/.exec(pathname);
+  if (photo) {
+    return {
+      name: "photo",
+      id: decodeURIComponent(photo[1]),
+      slot: decodeURIComponent(photo[2]),
+    };
+  }
+  const photos = /^\/api\/profile\/cars\/([^/]+)\/photos$/.exec(pathname);
+  if (photos) {
+    return { name: "photos", id: decodeURIComponent(photos[1]) };
+  }
+  const car = /^\/api\/profile\/cars\/([^/]+)$/.exec(pathname);
+  if (car) {
+    return { name: "car", id: decodeURIComponent(car[1]) };
+  }
+  return null;
+}
+
+export async function dispatchProfile(
+  req: IncomingMessage,
+  res: ServerResponse,
+  pathname: string,
+  owner: AuthOwner,
+  token: string,
+): Promise<void> {
+  const route = matchProfile(pathname);
+  if (!route) {
+    req.resume();
+    sendJson(res, 404, { error: "Не найдено" });
+    return;
+  }
+  if (route.name === "profile" && req.method === "GET") {
+    sendJson(res, 200, await getProfile(owner));
+    return;
+  }
+  if (route.name === "profile" && req.method === "PATCH") {
+    sendJson(res, 200, await saveProfile(owner, await readJson(req)));
+    return;
+  }
+  if (route.name === "profile" && req.method === "DELETE") {
+    const body = await readJson(req);
+    await deleteAccount(owner, token, typeof body.confirm === "string" ? body.confirm : "");
+    sendJson(res, 200, { deleted: true });
+    return;
+  }
+  if (route.name === "vat" && req.method === "POST") {
+    const body = await readJson(req);
+    sendJson(res, 200, await lookupVat(owner, typeof body.nip === "string" ? body.nip : ""));
+    return;
+  }
+  if (route.name === "car" && req.method === "PATCH") {
+    sendJson(res, 200, await updateOwnCar(owner.id, route.id, await readJson(req)));
+    return;
+  }
+  if (route.name === "car" && req.method === "DELETE") {
+    const body = await readJson(req);
+    if (body.confirm !== true) {
+      throw new ProfileError("Подтвердите удаление автомобиля", 400);
+    }
+    await deleteOwnCar(owner.id, route.id);
+    sendJson(res, 200, { deleted: true });
+    return;
+  }
+  if (route.name === "photos" && req.method === "POST") {
+    const upload = await readPhoto(req);
+    sendJson(res, 200, await addCarPhoto(owner.id, route.id, upload.slot, upload.bytes));
+    return;
+  }
+  if (route.name === "photo" && req.method === "GET") {
+    const file = await readCarPhoto(owner.id, route.id, route.slot);
+    res.writeHead(200, {
+      "Content-Type": file.type,
+      "Cache-Control": "private, no-store",
+    });
+    res.end(file.bytes);
+    return;
+  }
+  if (route.name === "photo" && req.method === "DELETE") {
+    if (!isPhotoSlot(route.slot)) {
+      throw new ProfileError("Неизвестный ракурс", 400);
+    }
+    sendJson(res, 200, await deleteCarPhoto(owner.id, route.id, route.slot));
+    return;
+  }
+  req.resume();
+  sendJson(res, 405, { error: "Метод не поддерживается" });
+}
