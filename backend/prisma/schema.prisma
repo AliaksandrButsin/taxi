@@ -94,6 +94,13 @@ model Car {
   photoSide                    String?
   photoRear                    String?
   photoInterior                String?
+  /// Improved real photos. Empty until the six uploads are processed once.
+  photoFrontLeft               String?
+  photoFrontRight              String?
+  photoRearLeft                String?
+  photoRearRight               String?
+  photoDashboard               String?
+  photoRearSeats               String?
   carClass                     CarClass?
   certificateId                String?   @unique
   qrId                         String?   @unique

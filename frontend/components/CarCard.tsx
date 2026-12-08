@@ -3,9 +3,10 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import CarQr from "@/components/CarQr";
+import PhotoGallery from "@/components/PhotoGallery";
 import RequestButton from "@/components/RequestButton";
 import { getCar, getCarReviews } from "@/lib/catalog-api";
-import { PHOTO_ANGLES, type CarDetail, type Review } from "@/lib/cars";
+import type { CarDetail, Review } from "@/lib/cars";
 
 type LoadState = "loading" | "ready" | "missing" | "error";
 
@@ -68,26 +69,15 @@ export default function CarCard({ id }: { id: string }) {
       </p>
 
       <section className="mt-8">
-        <h2 className="text-lg font-semibold">Четыре ракурса</h2>
+        <h2 className="text-lg font-semibold">Фото автомобиля</h2>
         <p className="mt-1 text-sm text-stone-600">
-          Фото генерируются в одном стиле и на одном фоне.
+          Реальные снимки приводятся к одному стилю: чистый фон и ровный свет. Нажмите фото, чтобы открыть его крупно.
         </p>
-        <ul className="mt-4 grid grid-cols-2 gap-3 md:grid-cols-4">
-          {(shownCar?.photos ?? PHOTO_ANGLES.map((angle) => ({ angle, url: null }))).map((photo) => (
-            <li
-              key={photo.angle}
-              className="overflow-hidden rounded-2xl border border-stone-200 bg-stone-200"
-            >
-              {photo.url ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img src={photo.url} alt={photo.angle} className="h-36 w-full object-cover" />
-              ) : (
-                <div className="h-36" />
-              )}
-              <p className="bg-white px-3 py-2 text-sm text-stone-700">{photo.angle}</p>
-            </li>
-          ))}
-        </ul>
+        <PhotoGallery
+          photos={(shownCar?.photos ?? [])
+            .filter((photo): photo is { angle: string; url: string } => Boolean(photo.url))
+            .map((photo) => ({ src: photo.url, alt: photo.angle }))}
+        />
       </section>
 
       <section className="mt-8 grid gap-4 md:grid-cols-2">

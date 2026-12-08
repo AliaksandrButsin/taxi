@@ -1,14 +1,8 @@
 import { randomBytes } from "crypto";
-import { mkdir, readFile, rm, writeFile } from "fs/promises";
+import { mkdir, rm, writeFile } from "fs/promises";
 import path from "path";
 import { PrismaClient, type CarClass } from "@prisma/client";
-import {
-  CATALOG_ANGLES,
-  canGenerateFromIdentity,
-  generateCatalogAngle,
-  type CatalogAngle,
-  type GeneratedImage,
-} from "./car-images";
+import { improveRealPhoto, REAL_SLOTS, type RealSlot } from "./car-images";
 import { loadEnvFile } from "./load-env";
 import { deleteRemotePhoto, isRemotePhoto, uploadCatalogPhoto } from "./photo-storage";
 import type { ConfirmedRegistration } from "./registration-recognition";
@@ -42,7 +36,7 @@ export type CarUpload = {
   registrationFront: PhotoUpload;
   registrationBack: PhotoUpload;
   ownerPassport: PhotoUpload;
-  carPhoto?: PhotoUpload;
+  carPhotos: Record<RealSlot, PhotoUpload>;
   rodoAccepted: boolean;
   registration: ConfirmedRegistration;
 };
@@ -149,13 +143,28 @@ const CLASS_LABEL: Record<CarClass, "эконом" | "регуляр" | "пер�
 };
 
 const GALLERY = [
-  { slot: "front", angle: "спереди" },
-  { slot: "side", angle: "сбоку" },
-  { slot: "rear", angle: "сзади" },
-  { slot: "interior", angle: "салон" },
+  { slot: "frontLeft", angle: "передний левый", column: "photoFrontLeft" },
+  { slot: "frontRight", angle: "передний правый", column: "photoFrontRight" },
+  { slot: "rearLeft", angle: "задний левый", column: "photoRearLeft" },
+  { slot: "rearRight", angle: "задний правый", column: "photoRearRight" },
+  { slot: "dashboard", angle: "панель", column: "photoDashboard" },
+  { slot: "rearSeats", angle: "задние сиденья", column: "photoRearSeats" },
+] as const;
+
+const LEGACY_GALLERY = [
+  { angle: "спереди", column: "photoFront" },
+  { angle: "сбоку", column: "photoSide" },
+  { angle: "сзади", column: "photoRear" },
+  { angle: "салон", column: "photoInterior" },
 ] as const;
 
 const SLOT_COLUMN = {
+  frontLeft: "photoFrontLeft",
+  frontRight: "photoFrontRight",
+  rearLeft: "photoRearLeft",
+  rearRight: "photoRearRight",
+  dashboard: "photoDashboard",
+  rearSeats: "photoRearSeats",
   front: "photoFront",
   side: "photoSide",
   rear: "photoRear",
@@ -208,20 +217,39 @@ type CatalogRow = {
   photoSide: string | null;
   photoRear: string | null;
   photoInterior: string | null;
+  photoFrontLeft: string | null;
+  photoFrontRight: string | null;
+  photoRearLeft: string | null;
+  photoRearRight: string | null;
+  photoDashboard: string | null;
+  photoRearSeats: string | null;
   inspections: { assignedClass: CarClass; stationAddress: string }[];
   _count: { reviews: number };
 };
 
-export function catalogGallery(car: {
+type GalleryCar = {
   photoFront: string | null;
   photoSide: string | null;
   photoRear: string | null;
   photoInterior: string | null;
-}): Array<{ angle: string; url: string | null }> {
-  return GALLERY.map((item) => {
-    const stored = car[SLOT_COLUMN[item.slot]];
+  photoFrontLeft: string | null;
+  photoFrontRight: string | null;
+  photoRearLeft: string | null;
+  photoRearRight: string | null;
+  photoDashboard: string | null;
+  photoRearSeats: string | null;
+};
+
+export function catalogGallery(car: GalleryCar): Array<{ angle: string; url: string | null }> {
+  const current = GALLERY.map((item) => {
+    const stored = car[item.column];
     return { angle: item.angle, url: isRemotePhoto(stored) ? stored : null };
   });
+  const legacy = LEGACY_GALLERY.flatMap((item) => {
+    const stored = car[item.column];
+    return isRemotePhoto(stored) ? [{ angle: item.angle, url: stored }] : [];
+  });
+  return [...current, ...legacy];
 }
 
 function toCatalogCar(car: CatalogRow): CatalogCar {
@@ -337,9 +365,6 @@ export async function createCarFromUpload(
     );
     const passportFile = await storePhoto(dir, "owner-passport", upload.ownerPassport.bytes);
     const fields = upload.registration;
-    const generate = canGenerateFromIdentity(fields.make, fields.model, fields.year);
-    const carFile =
-      !generate && upload.carPhoto ? await storePhoto(dir, "car", upload.carPhoto.bytes) : null;
     const prefix = `uploads/${uploadId}`;
     await ensureRegistrationAvailable(fields.registrationNumber);
     const created = await prisma.car.create({
@@ -369,29 +394,23 @@ export async function createCarFromUpload(
         registrationCertificatePhoto: `${prefix}/${registrationFile}`,
         registrationCertificateBackPhoto: `${prefix}/${registrationBackFile}`,
         ownerPassportPhoto: `${prefix}/${passportFile}`,
-        photoFront: carFile ? `${prefix}/${carFile}` : null,
         confirmedByUser: true,
         rodoAccepted: true,
         rodoAcceptedAt: new Date(),
       },
     });
-    if (!generate) {
-      return created;
-    }
     try {
-      return await fillCatalogPhotos(created, accessToken);
+      return await improveUploadedPhotos(
+        created,
+        upload.carPhotos,
+        accessToken,
+        fields.vehicleUse === "Такси",
+      );
     } catch (error) {
       console.error(error instanceof Error ? error.message : "photo generation failed");
       const saved = await prisma.car.findUnique({ where: { id: created.id } });
-      const kept = saved ?? created;
-      const ready = [kept.photoFront, kept.photoSide, kept.photoRear, kept.photoInterior].some(
-        isRemotePhoto,
-      );
-      if (ready) {
-        return kept;
-      }
-      return Object.assign(kept, {
-        photoWarning: "Автомобиль сохранён, но фото не сгенерировались",
+      return Object.assign(saved ?? created, {
+        photoWarning: "Автомобиль сохранён. Фото загружены без улучшения стиля.",
       });
     }
   } catch (error) {
@@ -400,90 +419,71 @@ export async function createCarFromUpload(
   }
 }
 
-async function referenceImage(stored: string | null): Promise<GeneratedImage | undefined> {
-  if (!stored) {
-    return undefined;
-  }
-  try {
-    if (isRemotePhoto(stored)) {
-      const response = await fetch(stored);
-      if (!response.ok) {
-        return undefined;
-      }
-      const header = response.headers.get("content-type")?.split(";")[0]?.trim();
-      const mediaType = header === "image/png" || header === "image/webp" ? header : "image/jpeg";
-      return { bytes: Buffer.from(await response.arrayBuffer()), mediaType };
-    }
-    const bytes = await readFile(absoluteStoredPhoto(stored));
-    const mediaType = photoMediaType(bytes);
-    return mediaType ? { bytes, mediaType } : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-/** Fills only empty angles. An existing photo, local or remote, is left as it is. */
-async function fillCatalogPhotos<
-  T extends {
-    id: string;
-    ownerId: string;
-    make: string;
-    model: string;
-    year: number;
-    photoFront: string | null;
-    photoSide: string | null;
-    photoRear: string | null;
-    photoInterior: string | null;
-  },
->(car: T, accessToken: string): Promise<T> {
-  const current: Record<CatalogAngle, string | null> = {
-    front: car.photoFront,
-    side: car.photoSide,
-    rear: car.photoRear,
-    interior: car.photoInterior,
-  };
-  if (CATALOG_ANGLES.every((slot) => current[slot])) {
-    return car;
-  }
-  let reference = await referenceImage(current.front);
-  for (const slot of CATALOG_ANGLES) {
-    if (current[slot]) {
+/** Improves each real photo once. An existing link is left as it is. */
+async function improveUploadedPhotos<
+  T extends { id: string; ownerId: string } & Record<(typeof SLOT_COLUMN)[RealSlot], string | null>,
+>(car: T, photos: Record<RealSlot, PhotoUpload>, accessToken: string, taxi: boolean): Promise<T> {
+  let enhanced = 0;
+  const current = { ...car };
+  for (const slot of REAL_SLOTS) {
+    if (current[SLOT_COLUMN[slot]]) {
       continue;
     }
-    const image = await generateCatalogAngle(
-      slot,
-      car.make,
-      car.model,
-      car.year,
-      slot === "front" ? undefined : reference,
-    );
-    if (slot === "front") {
-      reference = image;
+    const mediaType = photoMediaType(photos[slot].bytes);
+    if (!mediaType) {
+      throw new CarUploadError("Нужны фотографии JPEG, PNG или WebP", 400);
     }
-    const url = await uploadCatalogPhoto(
-      accessToken,
-      car.ownerId,
-      car.id,
-      slot,
-      image.bytes,
-      image.mediaType,
-    );
-    current[slot] = url;
-    await prisma.car.update({
-      where: { id: car.id },
-      data: { [SLOT_COLUMN[slot]]: url },
+    let image = { bytes: photos[slot].bytes, mediaType };
+    try {
+      image = await improveRealPhoto(image, slot, taxi);
+      enhanced += 1;
+    } catch (error) {
+      console.error(error instanceof Error ? error.message : "photo improvement failed");
+    }
+    try {
+      const url = await uploadCatalogPhoto(
+        accessToken,
+        car.ownerId,
+        car.id,
+        slot,
+        image.bytes,
+        image.mediaType,
+      );
+      current[SLOT_COLUMN[slot]] = url;
+      await prisma.car.update({
+        where: { id: car.id },
+        data: { [SLOT_COLUMN[slot]]: url },
+      });
+    } catch (error) {
+      console.error(error instanceof Error ? error.message : "photo upload failed");
+    }
+  }
+  const stored = REAL_SLOTS.some((slot) => current[SLOT_COLUMN[slot]]);
+  if (!stored) {
+    return Object.assign(current, {
+      photoWarning: "Автомобиль сохранён, но фото не удалось сохранить.",
     });
   }
-  return {
-    ...car,
-    photoFront: current.front,
-    photoSide: current.side,
-    photoRear: current.rear,
-    photoInterior: current.interior,
-  };
+  if (enhanced === 0) {
+    return Object.assign(current, {
+      photoWarning: "Автомобиль сохранён. Фото загружены без улучшения стиля.",
+    });
+  }
+  return current;
 }
 
-export const PHOTO_SLOTS = ["front", "side", "rear", "interior"] as const;
+export const PHOTO_SLOTS = [
+  "frontLeft",
+  "frontRight",
+  "rearLeft",
+  "rearRight",
+  "dashboard",
+  "rearSeats",
+  "front",
+  "side",
+  "rear",
+  "interior",
+] as const;
 export type PhotoSlot = (typeof PHOTO_SLOTS)[number];
 
 export function isPhotoSlot(value: string): value is PhotoSlot {

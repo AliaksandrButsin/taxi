@@ -36,8 +36,31 @@ export type ProfileCar = {
   certificate: string;
   qrId: string | null;
   promotion: string;
-  photos: Array<"front" | "side" | "rear" | "interior">;
-  photoUrls: Record<"front" | "side" | "rear" | "interior", string | null>;
+  photos: Array<
+    | "frontLeft"
+    | "frontRight"
+    | "rearLeft"
+    | "rearRight"
+    | "dashboard"
+    | "rearSeats"
+    | "front"
+    | "side"
+    | "rear"
+    | "interior"
+  >;
+  photoUrls: Record<
+    | "frontLeft"
+    | "frontRight"
+    | "rearLeft"
+    | "rearRight"
+    | "dashboard"
+    | "rearSeats"
+    | "front"
+    | "side"
+    | "rear"
+    | "interior",
+    string | null
+  >;
   reviews: ProfileReview[];
 };
 

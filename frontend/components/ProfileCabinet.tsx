@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { FormEvent, useEffect, useState } from "react";
 import CarQr from "@/components/CarQr";
+import PhotoGallery from "@/components/PhotoGallery";
 import { ownersDiffer, VEHICLE_USES, type VehicleUse } from "@/lib/registration";
 import { decodePesel, peselHint } from "@/lib/pesel";
 import {
@@ -26,7 +27,16 @@ import { supabase } from "@/lib/supabase";
 const inputClass =
   "mt-1 w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-sm outline-none ring-amber-700 focus:ring-2";
 
-const SLOTS = [
+const REAL_SLOTS = [
+  ["frontLeft", "передний левый"],
+  ["frontRight", "передний правый"],
+  ["rearLeft", "задний левый"],
+  ["rearRight", "задний правый"],
+  ["dashboard", "панель"],
+  ["rearSeats", "задние сиденья"],
+] as const;
+
+const LEGACY_SLOTS = [
   ["front", "спереди"],
   ["side", "сбоку"],
   ["rear", "сзади"],
@@ -526,18 +536,22 @@ export default function ProfileCabinet() {
                       </fieldset>
                       <div>
                         <h4 className="text-sm font-medium">Фото</h4>
-                        <ul className="mt-3 grid grid-cols-2 gap-3 md:grid-cols-4">
-                          {SLOTS.map(([slot, label]) => {
+                        <PhotoGallery
+                          photos={[...REAL_SLOTS, ...LEGACY_SLOTS].flatMap(([slot, label]) => {
+                            const url = car.photoUrls?.[slot] ?? photos[`${car.id}:${slot}`];
+                            return url ? [{ src: url, alt: label }] : [];
+                          })}
+                        />
+                        <ul className="mt-3 grid grid-cols-2 gap-3 md:grid-cols-3">
+                          {[
+                            ...REAL_SLOTS,
+                            ...LEGACY_SLOTS.filter(([slot]) => car.photos.includes(slot)),
+                          ].map(([slot, label]) => {
                             const url = car.photoUrls?.[slot] ?? photos[`${car.id}:${slot}`];
                             return (
                               <li key={slot} className="rounded-2xl border border-stone-200 p-3 text-sm">
                                 <p>{label}</p>
-                                {url ? (
-                                  // eslint-disable-next-line @next/next/no-img-element
-                                  <img src={url} alt={label} className="mt-2 h-24 w-full rounded-xl object-cover" />
-                                ) : (
-                                  <p className="mt-2 text-stone-500">Нет фото</p>
-                                )}
+                                {url ? null : <p className="mt-2 text-stone-500">Нет фото</p>}
                                 <label className="mt-2 block text-xs text-amber-800">
                                   {car.photos.includes(slot) ? "Заменить" : "Добавить"}
                                   <input

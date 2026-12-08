@@ -28,6 +28,12 @@ const CLASS_LABEL: Record<CarClass, "эконом" | "регуляр" | "пер�
 };
 
 const SLOT_FIELD = {
+  frontLeft: "photoFrontLeft",
+  frontRight: "photoFrontRight",
+  rearLeft: "photoRearLeft",
+  rearRight: "photoRearRight",
+  dashboard: "photoDashboard",
+  rearSeats: "photoRearSeats",
   front: "photoFront",
   side: "photoSide",
   rear: "photoRear",
@@ -174,6 +180,12 @@ type StoredCar = {
   photoSide: string | null;
   photoRear: string | null;
   photoInterior: string | null;
+  photoFrontLeft: string | null;
+  photoFrontRight: string | null;
+  photoRearLeft: string | null;
+  photoRearRight: string | null;
+  photoDashboard: string | null;
+  photoRearSeats: string | null;
   registrationCertificatePhoto: string;
   registrationCertificateBackPhoto: string | null;
   ownerPassportPhoto: string;
@@ -220,6 +232,12 @@ function toOwnerCar(car: StoredCar): OwnerCar {
     promotion: "Не подключено",
     photos: (Object.keys(SLOT_FIELD) as PhotoSlot[]).filter((slot) => Boolean(car[SLOT_FIELD[slot]])),
     photoUrls: {
+      frontLeft: remotePhoto(car.photoFrontLeft),
+      frontRight: remotePhoto(car.photoFrontRight),
+      rearLeft: remotePhoto(car.photoRearLeft),
+      rearRight: remotePhoto(car.photoRearRight),
+      dashboard: remotePhoto(car.photoDashboard),
+      rearSeats: remotePhoto(car.photoRearSeats),
       front: remotePhoto(car.photoFront),
       side: remotePhoto(car.photoSide),
       rear: remotePhoto(car.photoRear),
@@ -450,6 +468,12 @@ function storedFiles(car: StoredCar): Array<string | null> {
     car.photoSide,
     car.photoRear,
     car.photoInterior,
+    car.photoFrontLeft,
+    car.photoFrontRight,
+    car.photoRearLeft,
+    car.photoRearRight,
+    car.photoDashboard,
+    car.photoRearSeats,
   ];
 }
 

@@ -20,13 +20,18 @@ import { ReviewError, dispatchReviews } from "./reviews-http";
 
 const PORT = Number(process.env.PORT ?? "4000");
 const MAX_FILE_BYTES = 5 * 1024 * 1024;
-const MAX_REQUEST_BYTES = 24 * 1024 * 1024;
+const MAX_REQUEST_BYTES = 48 * 1024 * 1024;
 const FILE_FIELDS = [
   "registrationFront",
   "registrationBack",
   "registrationCertificate",
   "ownerPassport",
-  "carPhoto",
+  "frontLeft",
+  "frontRight",
+  "rearLeft",
+  "rearRight",
+  "dashboard",
+  "rearSeats",
 ] as const;
 const TEXT_FIELDS = [
   "rodoAccepted",
@@ -137,7 +142,7 @@ function parseUpload(req: IncomingMessage): Promise<ParsedUpload> {
     const parser = Busboy({
       headers: req.headers,
       limits: {
-        files: 4,
+        files: 10,
         fileSize: MAX_FILE_BYTES,
         fields: TEXT_FIELDS.length,
         fieldSize: 500,
@@ -370,17 +375,21 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
     photoOf(upload.files, "ownerPassport"),
     "Нужны фото техпаспорта и паспорта владельца",
   );
-  const carPhoto = photoOf(upload.files, "carPhoto");
-  if (carPhoto) {
-    requirePhoto(carPhoto, "Фото автомобиля должно быть JPEG, PNG или WebP");
-  }
+  const missingCarPhoto = "Нужны четыре угловых фото, фото панели и фото задних сидений";
   const car = await createCarFromUpload(
     owner,
     {
       registrationFront: front,
       registrationBack: back,
       ownerPassport: passport,
-      ...(carPhoto ? { carPhoto } : {}),
+      carPhotos: {
+        frontLeft: requirePhoto(photoOf(upload.files, "frontLeft"), missingCarPhoto),
+        frontRight: requirePhoto(photoOf(upload.files, "frontRight"), missingCarPhoto),
+        rearLeft: requirePhoto(photoOf(upload.files, "rearLeft"), missingCarPhoto),
+        rearRight: requirePhoto(photoOf(upload.files, "rearRight"), missingCarPhoto),
+        dashboard: requirePhoto(photoOf(upload.files, "dashboard"), missingCarPhoto),
+        rearSeats: requirePhoto(photoOf(upload.files, "rearSeats"), missingCarPhoto),
+      },
       rodoAccepted: true,
       registration: confirmedFromFields(upload.fields),
     },
@@ -414,7 +423,7 @@ export function startCarsApi() {
     });
   });
   server.headersTimeout = 60_000;
-  server.requestTimeout = 600_000;
+  server.requestTimeout = 900_000;
   server.listen(PORT, "127.0.0.1", () => {
     console.log(`cars api http://127.0.0.1:${PORT}`);
   });
