@@ -4,7 +4,7 @@ import {
   normalizeExtraction,
   sniffImageMime,
   type CardSide,
-} from "@document-parser/scan";
+} from "@/lib/document-scan";
 import {
   recognizeDocumentSide,
   ScanConfigError,
