@@ -1,12 +1,37 @@
 "use client";
 
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import { authStorageKey, isJwt, sessionFromGrant, type StoredSession } from "@/lib/auth-session";
 
 type PublicConfig =
   | { configured: false }
   | { configured: true; url: string; anonKey: string };
 
 let pending: Promise<SupabaseClient | null> | null = null;
+
+/** Не отправляет ключ `sb_publishable_…` как Bearer: шлюз считает это битым JWT. */
+const portalFetch: typeof fetch = (input, init) => {
+  const headers = new Headers(init?.headers);
+  const authorization = headers.get("Authorization");
+  if (authorization) {
+    const token = authorization.replace(/^Bearer\s+/i, "").trim();
+    if (!isJwt(token)) {
+      headers.delete("Authorization");
+    }
+  }
+  return fetch(input, { ...init, headers });
+};
+
+export function createPortalClient(url: string, anonKey: string): SupabaseClient {
+  return createClient(url, anonKey, {
+    global: { fetch: portalFetch },
+    auth: {
+      persistSession: true,
+      autoRefreshToken: true,
+      detectSessionInUrl: false,
+    },
+  });
+}
 
 async function loadSupabase(): Promise<SupabaseClient | null> {
   try {
@@ -18,7 +43,7 @@ async function loadSupabase(): Promise<SupabaseClient | null> {
     if (!config.configured || !config.url || !config.anonKey) {
       return null;
     }
-    return createClient(config.url, config.anonKey);
+    return createPortalClient(config.url, config.anonKey);
   } catch {
     return null;
   }
@@ -55,28 +80,21 @@ export async function signInExistingAccount(
     error?: unknown;
     url?: unknown;
     anonKey?: unknown;
-    accessToken?: unknown;
-    refreshToken?: unknown;
+    session?: unknown;
   } | null;
-  if (
-    !response.ok ||
-    !payload ||
-    typeof payload.url !== "string" ||
-    typeof payload.anonKey !== "string" ||
-    typeof payload.accessToken !== "string" ||
-    typeof payload.refreshToken !== "string"
-  ) {
+  const session =
+    payload && typeof payload.session === "object" && payload.session !== null
+      ? sessionFromGrant(payload.session as StoredSession)
+      : null;
+  if (!response.ok || !payload || typeof payload.url !== "string" || typeof payload.anonKey !== "string" || !session) {
     const error = payload && typeof payload.error === "string" ? payload.error : "Не удалось войти.";
     return { ok: false, error };
   }
-  const client = createClient(payload.url, payload.anonKey);
-  const { error } = await client.auth.setSession({
-    access_token: payload.accessToken,
-    refresh_token: payload.refreshToken,
-  });
-  if (error) {
+  try {
+    window.localStorage.setItem(authStorageKey(payload.url), JSON.stringify(session));
+  } catch {
     return { ok: false, error: "Не удалось сохранить вход." };
   }
-  rememberSupabase(client);
+  rememberSupabase(createPortalClient(payload.url, payload.anonKey));
   return { ok: true };
 }

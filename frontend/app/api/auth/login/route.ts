@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { sessionFromGrant, supabaseAuthHeaders } from "@/lib/auth-session";
 import { supabasePublicConfig } from "@/lib/supabase-public";
 
 export const dynamic = "force-dynamic";
@@ -42,11 +43,7 @@ export async function POST(request: Request) {
   try {
     response = await fetch(`${config.url}/auth/v1/token?grant_type=password`, {
       method: "POST",
-      headers: {
-        apikey: config.anonKey,
-        Authorization: `Bearer ${config.anonKey}`,
-        "Content-Type": "application/json",
-      },
+      headers: supabaseAuthHeaders(config.anonKey),
       body: JSON.stringify({ email, password }),
       cache: "no-store",
     });
@@ -57,8 +54,12 @@ export async function POST(request: Request) {
   const payload = (await response.json().catch(() => null)) as {
     access_token?: unknown;
     refresh_token?: unknown;
+    expires_in?: unknown;
+    expires_at?: unknown;
+    user?: unknown;
   } | null;
-  if (!response.ok || !payload || typeof payload.access_token !== "string" || typeof payload.refresh_token !== "string") {
+  const session = response.ok && payload ? sessionFromGrant(payload) : null;
+  if (!response.ok || !session) {
     return NextResponse.json({ error: authMessage(payload, response.status) }, { status: response.ok ? 502 : response.status });
   }
 
@@ -66,8 +67,7 @@ export async function POST(request: Request) {
     {
       url: config.url,
       anonKey: config.anonKey,
-      accessToken: payload.access_token,
-      refreshToken: payload.refresh_token,
+      session,
     },
     { headers: { "Cache-Control": "no-store" } },
   );
