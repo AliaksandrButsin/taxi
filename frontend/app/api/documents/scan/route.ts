@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { requireIdentity } from "../../../../cursor/identity";
 import {
   mergeDocuments,
   normalizeExtraction,
@@ -10,6 +11,7 @@ import {
   ScanConfigError,
   ScanProviderError,
 } from "@/lib/recognize-document";
+import { finishScan, tryStartScan } from "@/lib/scan-limit";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -38,12 +40,28 @@ async function readSide(form: FormData, side: CardSide): Promise<Prepared> {
   return { kind: "file", mime, bytes };
 }
 
+function json(body: unknown, status = 200) {
+  return NextResponse.json(body, {
+    status,
+    headers: { "cache-control": "private, no-store" },
+  });
+}
+
 export async function POST(request: Request) {
+  const identity = await requireIdentity(request);
+  if (identity instanceof Response) return identity;
+  if (identity.kind !== "person") {
+    return json(
+      { error: "Сканировать документ может только вошедший пользователь." },
+      403,
+    );
+  }
+
   let form: FormData;
   try {
     form = await request.formData();
   } catch {
-    return NextResponse.json({ error: "Загрузите фото документа." }, { status: 400 });
+    return json({ error: "Загрузите фото документа." }, 400);
   }
 
   const front = await readSide(form, "front");
@@ -54,13 +72,10 @@ export async function POST(request: Request) {
   ];
 
   if (prepared.every((item) => item.value.kind === "absent")) {
-    return NextResponse.json({ error: "Загрузите фото документа." }, { status: 400 });
+    return json({ error: "Загрузите фото документа." }, 400);
   }
   if (prepared.some((item) => item.value.kind === "too_large")) {
-    return NextResponse.json(
-      { error: "Файл слишком большой. Нужна фотография до 8 МБ." },
-      { status: 400 },
-    );
+    return json({ error: "Файл слишком большой. Нужна фотография до 8 МБ." }, 400);
   }
 
   const skipped: Array<{ side: CardSide; reason: SkipReason }> = [];
@@ -79,7 +94,15 @@ export async function POST(request: Request) {
   }
 
   if (files.length === 0) {
-    return NextResponse.json({ documents: [], skipped });
+    return json({ documents: [], skipped });
+  }
+  if (form.get("consent") !== "yes") {
+    return json({ error: "Подтвердите передачу фото на распознавание." }, 400);
+  }
+
+  const gate = tryStartScan(identity.sub);
+  if (gate !== "ok") {
+    return json({ error: "Слишком много сканов. Подождите и попробуйте снова." }, 429);
   }
 
   const extracted = [];
@@ -92,16 +115,18 @@ export async function POST(request: Request) {
     }
   } catch (error) {
     if (error instanceof ScanConfigError) {
-      return NextResponse.json({ error: error.message }, { status: 503 });
+      return json({ error: error.message }, 503);
     }
     if (error instanceof ScanProviderError) {
-      return NextResponse.json({ error: error.message }, { status: 502 });
+      return json({ error: error.message }, 502);
     }
     console.error("document scan failed");
-    return NextResponse.json({ error: "Не удалось распознать документ." }, { status: 502 });
+    return json({ error: "Не удалось распознать документ." }, 502);
+  } finally {
+    finishScan(identity.sub);
   }
 
-  return NextResponse.json({
+  return json({
     documents: mergeDocuments(extracted),
     skipped,
   });

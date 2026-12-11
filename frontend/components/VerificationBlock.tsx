@@ -11,6 +11,7 @@ export default function VerificationBlock() {
   const [message, setMessage] = useState<string | null>(null);
   const [documents, setDocuments] = useState<unknown[] | null>(null);
   const [skipped, setSkipped] = useState<Skip[]>([]);
+  const [agreed, setAgreed] = useState(false);
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -21,18 +22,27 @@ export default function VerificationBlock() {
       setMessage("Загрузите фото документа.");
       return;
     }
+    if (!agreed) {
+      setMessage("Подтвердите передачу фото на распознавание.");
+      return;
+    }
 
     setLoading(true);
     try {
       const body = new FormData();
       if (front) body.append("front", front);
       if (back) body.append("back", back);
+      body.append("consent", "yes");
       const response = await fetch("/api/documents/scan", { method: "POST", body });
       const payload = (await response.json().catch(() => null)) as {
         error?: string;
         documents?: unknown[];
         skipped?: Skip[];
       } | null;
+      if (response.status === 401) {
+        setMessage("Нужно войти, чтобы сканировать документ.");
+        return;
+      }
       if (!response.ok) {
         setMessage(payload?.error ?? "Не удалось распознать документ.");
         return;
@@ -57,7 +67,8 @@ export default function VerificationBlock() {
         <h2 className="text-lg font-semibold">Верификация</h2>
         <p className="mt-2 text-sm leading-6 text-stone-600">
           Загрузите фото одной или обеих сторон документа. Если обе стороны
-          относятся к одному документу, получится один JSON.
+          относятся к одному документу, получится один JSON. Фото передаётся
+          внешней модели, которая читает поля документа.
         </p>
         <form onSubmit={onSubmit} className="mt-4 grid gap-4 md:grid-cols-2">
           <label className="text-sm">
@@ -77,6 +88,15 @@ export default function VerificationBlock() {
               accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp"
               onChange={(event) => setBack(event.target.files?.item(0) ?? null)}
             />
+          </label>
+          <label className="flex items-start gap-2 text-sm text-stone-700 md:col-span-2">
+            <input
+              type="checkbox"
+              className="mt-1"
+              checked={agreed}
+              onChange={(event) => setAgreed(event.target.checked)}
+            />
+            <span>Согласен на передачу фото внешней модели для распознавания.</span>
           </label>
           <div className="md:col-span-2">
             <button
