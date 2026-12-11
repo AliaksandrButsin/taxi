@@ -2,9 +2,11 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import CarQr from "@/components/CarQr";
+import PhotoGallery from "@/components/PhotoGallery";
 import RequestButton from "@/components/RequestButton";
 import { getCar, getCarReviews } from "@/lib/catalog-api";
-import { photoAngles, type CarDetail, type Review } from "@/lib/cars";
+import type { CarDetail, Review } from "@/lib/cars";
 
 type LoadState = "loading" | "ready" | "missing" | "error";
 
@@ -47,16 +49,16 @@ export default function CarCard({ id }: { id: string }) {
 
   return (
     <main className="mx-auto max-w-6xl px-6 py-10">
-      <Link href="/catalog" className="text-sm text-amber-800 hover:underline">
+      <Link href="/catalog" className="text-sm font-medium text-ink underline decoration-accent decoration-2 underline-offset-4">
         Назад в каталог
       </Link>
-      <p className="mt-4 text-xs font-medium uppercase tracking-wide text-stone-500">
+      <p className="mt-4 text-xs font-medium uppercase tracking-wide text-muted">
         Карточка из /api/cars
       </p>
       <h1 className="mt-2 text-3xl font-semibold tracking-tight">
         {shownCar ? `${shownCar.make} ${shownCar.model}` : "Автомобиль"}
       </h1>
-      <p className="mt-2 max-w-2xl text-sm text-stone-600">
+      <p className="mt-2 max-w-2xl text-sm text-muted">
         {status === "loading"
           ? "Загрузка карточки и отзывов…"
           : status === "error"
@@ -67,63 +69,68 @@ export default function CarCard({ id }: { id: string }) {
       </p>
 
       <section className="mt-8">
-        <h2 className="text-lg font-semibold">Четыре ракурса</h2>
-        <p className="mt-1 text-sm text-stone-600">
-          Фото генерируются в одном стиле и на одном фоне.
+        <h2 className="text-lg font-semibold">Фото автомобиля</h2>
+        <p className="mt-1 text-sm text-muted">
+          В галерее каталожные фото, минимальная обработка и студийная обработка по снимкам владельца. Нажмите фото, чтобы открыть его крупно.
         </p>
-        <ul className="mt-4 grid grid-cols-2 gap-3 md:grid-cols-4">
-          {(shownCar?.photos ?? photoAngles).map((angle) => (
-            <li
-              key={angle}
-              className="flex h-36 items-end rounded-2xl border border-stone-200 bg-stone-200 p-3 text-sm text-stone-700"
-            >
-              {angle}
-            </li>
-          ))}
-        </ul>
+        <PhotoGallery
+          photos={(shownCar?.photos ?? [])
+            .filter((photo): photo is { angle: string; url: string } => Boolean(photo.url))
+            .map((photo) => ({ src: photo.url, alt: photo.angle }))}
+        />
       </section>
 
       <section className="mt-8 grid gap-4 md:grid-cols-2">
-        <article className="rounded-2xl border border-stone-200 bg-white p-5">
+        <article className="rounded-card border border-line bg-surface p-5">
           <h2 className="text-lg font-semibold">Техпаспорт</h2>
           <dl className="mt-3 space-y-2 text-sm">
             <div className="flex justify-between gap-4">
-              <dt className="text-stone-500">Марка</dt>
+              <dt className="text-muted">Марка</dt>
               <dd>{shownCar?.make ?? "—"}</dd>
             </div>
             <div className="flex justify-between gap-4">
-              <dt className="text-stone-500">Модель</dt>
+              <dt className="text-muted">Модель</dt>
               <dd>{shownCar?.model ?? "—"}</dd>
             </div>
             <div className="flex justify-between gap-4">
-              <dt className="text-stone-500">Год</dt>
+              <dt className="text-muted">Год</dt>
               <dd>{shownCar?.year ?? "—"}</dd>
             </div>
             <div className="flex justify-between gap-4">
-              <dt className="text-stone-500">VIN</dt>
+              <dt className="text-muted">VIN</dt>
               <dd className="text-right">{shownCar?.vin ?? "—"}</dd>
             </div>
             <div className="flex justify-between gap-4">
-              <dt className="text-stone-500">Владелец</dt>
+              <dt className="text-muted">Владелец</dt>
               <dd>{shownCar?.ownerName ?? "—"}</dd>
             </div>
           </dl>
         </article>
 
-        <article className="rounded-2xl border border-stone-200 bg-white p-5">
+        <article className="rounded-card border border-line bg-surface p-5">
           <h2 className="text-lg font-semibold">Класс и сертификат</h2>
           <p className="mt-3 text-sm">
             Класс: {shownCar?.carClass ?? "будет присвоен после осмотра"}
           </p>
-          <p className="mt-2 text-sm text-stone-600">
+          <p className="mt-2 text-sm text-muted">
             {shownCar?.certificate ??
               "Сертификат появится после осмотра на техстанции."}
           </p>
+          {shownCar?.vehicleUse ? (
+            <p className="mt-2 text-sm">{shownCar.vehicleUse}</p>
+          ) : null}
+          {shownCar?.registrationNumber ? (
+            <CarQr registrationNumber={shownCar.registrationNumber} />
+          ) : (
+            <p className="mt-3 text-sm text-muted">
+              QR появится, когда будет регистрационный номер.
+            </p>
+          )}
           <RequestButton />
         </article>
       </section>
 
-      <section className="mt-8 rounded-2xl border border-stone-200 bg-white p-5">
+      <section className="mt-8 rounded-card border border-line bg-surface p-5">
         <h2 className="text-lg font-semibold">Отзывы этого авто</h2>
         {status !== "loading" && reviews.length > 0 ? (
           <ul className="mt-3 space-y-3">
@@ -132,12 +139,12 @@ export default function CarCard({ id }: { id: string }) {
                 <p className="font-medium">
                   {review.reviewer} · {review.rating}/5
                 </p>
-                <p className="text-stone-600">{review.text}</p>
+                <p className="text-muted">{review.text}</p>
               </li>
             ))}
           </ul>
         ) : status === "loading" ? null : (
-          <p className="mt-3 text-sm text-stone-600">
+          <p className="mt-3 text-sm text-muted">
             Отзывов пока нет. Пассажир оставляет их без регистрации, сканируя QR
             этой машины.
           </p>

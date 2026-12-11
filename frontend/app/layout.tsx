@@ -1,6 +1,13 @@
 import type { Metadata } from "next";
+import { Inter, Manrope } from "next/font/google";
 import Link from "next/link";
+import AuthNav from "@/components/AuthNav";
+import { WorkspaceProvider } from "@/components/WorkspaceContext";
+import WorkspaceSwitcher from "@/components/WorkspaceSwitcher";
 import "./globals.css";
+
+const inter = Inter({ subsets: ["latin", "cyrillic"], variable: "--font-inter" });
+const manrope = Manrope({ subsets: ["latin", "cyrillic"], variable: "--font-manrope" });
 
 export const metadata: Metadata = {
   title: "Портал такси",
@@ -14,24 +21,28 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="ru">
-      <body className="min-h-screen antialiased">
-        <header className="border-b border-stone-200 bg-white">
-          <div className="mx-auto flex max-w-6xl items-center justify-between px-6 py-4">
-            <Link href="/" className="text-lg font-semibold tracking-tight">
-              Портал такси
-            </Link>
-            <nav className="flex gap-5 text-sm">
-              <Link href="/" className="hover:text-amber-800">
-                Главная
+    <html lang="ru" className={`${inter.variable} ${manrope.variable}`}>
+      <body className="min-h-screen bg-page font-sans text-ink antialiased">
+        <WorkspaceProvider>
+          <header className="border-b border-line bg-surface">
+            <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-6 py-4">
+              <Link href="/" className="font-display text-lg font-semibold tracking-tight">
+                Портал такси
               </Link>
-              <Link href="/catalog" className="hover:text-amber-800">
+              <WorkspaceSwitcher />
+              <nav className="flex gap-5 text-sm text-ink">
+                <Link href="/" className="hover:underline">
+                  Главная
+                </Link>
+              <Link href="/catalog" className="hover:underline">
                 Каталог
               </Link>
-            </nav>
-          </div>
-        </header>
-        {children}
+              <AuthNav />
+              </nav>
+            </div>
+          </header>
+          {children}
+        </WorkspaceProvider>
       </body>
     </html>
   );

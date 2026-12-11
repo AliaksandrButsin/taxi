@@ -56,15 +56,22 @@ export type CatalogCar = {
   carClass: CarClass | null;
   certificate: string;
   qrId: string | null;
+  registrationNumber: string | null;
   reviewCount: number;
+  vehicleUse: string | null;
+  vehicleType: string | null;
+  coverUrl: string | null;
+};
+
+export type GalleryPhoto = {
+  angle: string;
+  url: string | null;
 };
 
 export type CarDetail = CatalogCar & {
-  photos: PhotoAngle[];
+  photos: GalleryPhoto[];
   reviews: Review[];
 };
-
-const sharedPhotos = PHOTO_ANGLES;
 
 export const cars: Car[] = [
   {
@@ -216,7 +223,11 @@ function toCatalogCar(car: Car): CatalogCar {
     carClass: car.carClass,
     certificate: certificateLabel(car),
     qrId: car.qrId,
+    registrationNumber: null,
     reviewCount: reviewsFor(car.id).length,
+    vehicleUse: null,
+    vehicleType: null,
+    coverUrl: null,
   };
 }
 
@@ -239,7 +250,7 @@ export function getCarDetail(id: string): CarDetail | undefined {
   }
   return {
     ...toCatalogCar(car),
-    photos: [...sharedPhotos],
+    photos: PHOTO_ANGLES.map((angle) => ({ angle, url: null })),
     reviews: listReviewsForCar(car.id),
   };
 }

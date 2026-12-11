@@ -1,0 +1,39 @@
+/* frontend/src/styles/tokens.css */
+:root {
+  /* Backgrounds */
+  --bg-page: #F5F6F8;
+  --bg-surface: #FFFFFF;
+  --bg-subtle: #EEF0F4;
+
+  /* Text */
+  --text-primary: #18181B;
+  --text-secondary: #6B7280;
+  --text-on-accent: #18181B;
+
+  /* Accent */
+  --accent-yellow: #FFCC00;
+  --accent-yellow-hover: #F2C200;
+
+  /* Success */
+  --success-bg: #DCFCE7;
+  --success-text: #15803D;
+
+  /* Borders */
+  --border-default: #E5E7EB;
+
+  /* Radius */
+  --radius-card: 16px;
+  --radius-button: 10px;
+  --radius-badge: 6px;
+}
+
+body {
+  background: var(--bg-page);
+  color: var(--text-primary);
+  font-family: 'Inter', system-ui, -apple-system, sans-serif;
+}
+
+h1, h2, .price, .tabular {
+  font-family: 'Manrope', sans-serif;
+  font-variant-numeric: tabular-nums;
+}

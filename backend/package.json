@@ -7,12 +7,25 @@
   "scripts": {
     "dev": "npm run build && npm start",
     "build": "tsc",
-    "start": "node dist/index.js"
+    "start": "node dist/index.js",
+    "api": "tsc && node dist/http.js",
+    "db:generate": "prisma generate",
+    "db:seed": "node prisma/seed.js"
+  },
+  "prisma": {
+    "seed": "node prisma/seed.js"
   },
   "engines": {
     "node": ">=18.15.0"
   },
   "devDependencies": {
+    "@types/busboy": "1.5.4",
+    "@types/node": "18.19.68",
+    "prisma": "^5.22.0",
     "typescript": "5.4.5"
+  },
+  "dependencies": {
+    "@prisma/client": "5.22.0",
+    "busboy": "1.6.0"
   }
 }

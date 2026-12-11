@@ -1,3 +1,5 @@
+[Правила для агентов](AGENTS.md)
+
 # taxi
 taxi_portal
 

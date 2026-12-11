@@ -41,8 +41,14 @@ function main(): void {
     services: ["мойка", "шиномонтаж", "осмотр", "озонация"],
     stationAddress,
   });
+  const company = users.createProfile({
+    ownerUserId: owner.id,
+    type: "LEGAL_ENTITY",
+    name: "Kowalski Taxi",
+  });
   const car = cars.addCar({
-    ownerId: owner.id,
+    ownerProfileId: company.id,
+    ownerUserId: owner.id,
     registrationCertificatePhoto: "docs/corolla-tech-passport.jpg",
     ownerPassportPhoto: "docs/kowalski-passport.jpg",
     techPassport: {
@@ -50,14 +56,15 @@ function main(): void {
       model: "Corolla",
       year: 2019,
       vin: "NMTKH56E00R123456",
-      ownerName: "Jan Kowalski",
+      ownerName: "Kowalski Taxi",
     },
     confirmedByUser: true,
     rodoConsentAccepted: true,
     photos: sharedPhotos,
   });
   cars.addCar({
-    ownerId: owner.id,
+    ownerProfileId: company.id,
+    ownerUserId: owner.id,
     registrationCertificatePhoto: "docs/passat-tech-passport.jpg",
     ownerPassportPhoto: "docs/kowalski-passport.jpg",
     techPassport: {
@@ -65,7 +72,7 @@ function main(): void {
       model: "Passat",
       year: 2020,
       vin: "WVWZZZ3CZLE123456",
-      ownerName: "Jan Kowalski",
+      ownerName: "Kowalski Taxi",
     },
     confirmedByUser: true,
     rodoConsentAccepted: true,
@@ -84,13 +91,74 @@ function main(): void {
     text: "Чистый салон, водитель приехал вовремя.",
   });
 
+  const anna = users.createUser({
+    email: "anna@example.com",
+    fullName: "Anna Nowak",
+    passwordHash: "hash",
+  });
+  const annaCompany = users.createProfile({
+    ownerUserId: anna.id,
+    type: "LEGAL_ENTITY",
+    name: "Nowak Taxi",
+  });
+  const annaCar = cars.addCar({
+    ownerProfileId: annaCompany.id,
+    ownerUserId: anna.id,
+    registrationCertificatePhoto: "docs/anna-tech-passport.jpg",
+    ownerPassportPhoto: "docs/anna-passport.jpg",
+    techPassport: {
+      make: "Skoda",
+      model: "Octavia",
+      year: 2021,
+      vin: "TMBJJ7NE5L0123456",
+      ownerName: "Nowak Taxi",
+    },
+    confirmedByUser: true,
+    rodoConsentAccepted: true,
+    photos: sharedPhotos,
+  });
+  const dispatcher = users.createUser({
+    email: "dispatcher@example.com",
+    fullName: "Ola Wisniewska",
+    passwordHash: "hash",
+  });
+  users.inviteMember({
+    profileId: annaCompany.id,
+    actorUserId: anna.id,
+    memberUserId: dispatcher.id,
+    memberRole: "DISPATCHER",
+  });
+  const stranger = users.createUser({
+    email: "stranger@example.com",
+    fullName: "Piotr Zielinski",
+    passwordHash: "hash",
+  });
+  const annaCars = cars.listCarsByProfile(annaCompany.id, anna.id).length;
+  const dispatcherCars = cars.listCarsByProfile(annaCompany.id, dispatcher.id).length;
+  const dispatcherCar = cars.getCar(annaCar.id, dispatcher.id)?.techPassport.model ?? "hidden";
+  let strangerList = "allowed";
+  try {
+    cars.listCarsByProfile(annaCompany.id, stranger.id);
+  } catch (error) {
+    strangerList = error instanceof Error ? error.message : "denied";
+  }
+  let strangerCar = "allowed";
+  try {
+    cars.getCar(annaCar.id, stranger.id);
+  } catch (error) {
+    strangerCar = error instanceof Error ? error.message : "denied";
+  }
+
   const storedOwner = users.getUser(owner.id);
-  const storedCar = cars.getCar(car.id);
+  const storedCar = cars.getCar(car.id, owner.id);
   const ownerRoles =
     storedOwner && storedOwner.kind === "individual" ? storedOwner.roles.join("+") : "none";
   console.log(`modules: ${moduleNames.join(", ")}`);
   console.log(
-    `routes=${Object.keys(routeMap).length} ownerRoles=${ownerRoles} cars=${cars.listCarsByOwner(owner.id).length} carClass=${storedCar?.carClass ?? "none"} qr=${inspection.qrId} certificate=${certificate.id} reviews=${reviews.listReviewsForCar(car.id).length} connectionPaid=${station.connectionPaid}`,
+    `routes=${Object.keys(routeMap).length} ownerRoles=${ownerRoles} cars=${cars.listCarsByProfile(company.id, owner.id).length} profile=${car.ownerProfileId} carClass=${storedCar?.carClass ?? "none"} qr=${inspection.qrId} certificate=${certificate.id} reviews=${reviews.listReviewsForCar(car.id).length} connectionPaid=${station.connectionPaid}`,
+  );
+  console.log(
+    `annaCars=${annaCars} dispatcherCars=${dispatcherCars} dispatcherCar=${dispatcherCar} strangerList=${strangerList} strangerCar=${strangerCar}`,
   );
 }
 
