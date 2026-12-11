@@ -12,7 +12,7 @@ import {
   type RegistrationDraft,
   type VehicleUse,
 } from "@/lib/registration";
-import { supabase } from "@/lib/supabase";
+import { getSupabase } from "@/lib/supabase";
 import { Button } from "@/components/ui/Button";
 
 const MAX_BYTES = 5 * 1024 * 1024;
@@ -109,19 +109,34 @@ export default function AddCarForm() {
 
   useEffect(() => {
     let ignore = false;
-    supabase.auth.getSession().then(({ data }) => {
-      if (!ignore) {
-        setSignedIn(Boolean(data.session));
-        setReady(true);
+    let unsubscribe = () => {};
+    void getSupabase().then((client) => {
+      if (ignore) {
+        return;
       }
-    });
-    const { data } = supabase.auth.onAuthStateChange((_event, session) => {
-      setSignedIn(Boolean(session));
-      setReady(true);
+      if (!client) {
+        setSignedIn(false);
+        setReady(true);
+        return;
+      }
+      void client.auth.getSession().then(({ data }) => {
+        if (!ignore) {
+          setSignedIn(Boolean(data.session));
+          setReady(true);
+        }
+      });
+      const { data } = client.auth.onAuthStateChange((_event, session) => {
+        if (ignore) {
+          return;
+        }
+        setSignedIn(Boolean(session));
+        setReady(true);
+      });
+      unsubscribe = () => data.subscription.unsubscribe();
     });
     return () => {
       ignore = true;
-      data.subscription.unsubscribe();
+      unsubscribe();
     };
   }, []);
 
@@ -146,7 +161,11 @@ export default function AddCarForm() {
   }
 
   async function accessToken(): Promise<string | null> {
-    const { data } = await supabase.auth.getSession();
+    const client = await getSupabase();
+    if (!client) {
+      return null;
+    }
+    const { data } = await client.auth.getSession();
     return data.session?.access_token ?? null;
   }
 

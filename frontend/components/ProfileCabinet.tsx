@@ -27,7 +27,7 @@ import { OfficeHeader, officeTitle } from "@/components/OfficeNav";
 import VerificationOffice from "@/components/VerificationOffice";
 import VerificationMark, { markStatus, type MarkStatus } from "@/components/VerificationMark";
 import { useWorkspace } from "@/components/WorkspaceContext";
-import { supabase } from "@/lib/supabase";
+import { getSupabase } from "@/lib/supabase";
 
 const inputClass =
   "mt-1 w-full rounded-xl border border-line bg-surface px-3 py-2 text-sm outline-none ring-accent focus:ring-2";
@@ -133,7 +133,15 @@ export default function ProfileCabinet() {
 
   useEffect(() => {
     let ignore = false;
-    supabase.auth.getSession().then(async ({ data }) => {
+    void getSupabase().then(async (client) => {
+      if (!client) {
+        if (!ignore) {
+          setError("Вход не подключён.");
+          setReady(true);
+        }
+        return;
+      }
+      const { data } = await client.auth.getSession();
       const token = data.session?.access_token;
         if (!token) {
         router.replace("/login?next=/profile");
@@ -184,7 +192,10 @@ export default function ProfileCabinet() {
   }, [accessToken, workspace]);
 
   async function tokenOrRedirect(): Promise<string | null> {
-    const token = (await supabase.auth.getSession()).data.session?.access_token;
+    const client = await getSupabase();
+    const token = client
+      ? (await client.auth.getSession()).data.session?.access_token
+      : null;
     if (!token) {
       router.replace("/login");
       return null;
@@ -321,12 +332,14 @@ export default function ProfileCabinet() {
     setPending("account");
     try {
       await deleteAccount(token);
-      await supabase.auth.signOut().catch(() => undefined);
+      const client = await getSupabase();
+      await client?.auth.signOut().catch(() => undefined);
       window.location.assign("/");
     } catch (deleteError) {
       const message = deleteError instanceof Error ? deleteError.message : "Не удалось удалить аккаунт";
       if (message.includes("Данные кабинета удалены")) {
-        await supabase.auth.signOut().catch(() => undefined);
+        const client = await getSupabase();
+        await client?.auth.signOut().catch(() => undefined);
         window.location.assign("/");
         return;
       }
@@ -364,8 +377,10 @@ export default function ProfileCabinet() {
       {error ? <p className="mt-4 text-sm text-red-700">{error}</p> : null}
       <VerificationOffice
         onUpdated={() => {
-          supabase.auth.getSession().then(async ({ data }) => {
-            const token = data.session?.access_token;
+          void getSupabase().then(async (client) => {
+            const token = client
+              ? (await client.auth.getSession()).data.session?.access_token
+              : null;
             if (!token) {
               return;
             }

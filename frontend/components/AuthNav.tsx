@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { supabase } from "@/lib/supabase";
+import { getSupabase } from "@/lib/supabase";
 
 export default function AuthNav() {
   const [ready, setReady] = useState(false);
@@ -10,19 +10,34 @@ export default function AuthNav() {
 
   useEffect(() => {
     let ignore = false;
-    supabase.auth.getSession().then(({ data }) => {
-      if (!ignore) {
-        setSignedIn(Boolean(data.session));
-        setReady(true);
+    let unsubscribe = () => {};
+    void getSupabase().then((client) => {
+      if (ignore) {
+        return;
       }
-    });
-    const { data } = supabase.auth.onAuthStateChange((_event, session) => {
-      setSignedIn(Boolean(session));
-      setReady(true);
+      if (!client) {
+        setSignedIn(false);
+        setReady(true);
+        return;
+      }
+      void client.auth.getSession().then(({ data }) => {
+        if (!ignore) {
+          setSignedIn(Boolean(data.session));
+          setReady(true);
+        }
+      });
+      const { data } = client.auth.onAuthStateChange((_event, session) => {
+        if (ignore) {
+          return;
+        }
+        setSignedIn(Boolean(session));
+        setReady(true);
+      });
+      unsubscribe = () => data.subscription.unsubscribe();
     });
     return () => {
       ignore = true;
-      data.subscription.unsubscribe();
+      unsubscribe();
     };
   }, []);
 
@@ -47,9 +62,11 @@ export default function AuthNav() {
         type="button"
         className="hover:underline"
         onClick={() => {
-          void supabase.auth.signOut().finally(() => {
-            window.location.assign("/");
-          });
+          void getSupabase()
+            .then((client) => client?.auth.signOut())
+            .finally(() => {
+              window.location.assign("/");
+            });
         }}
       >
         Выйти
