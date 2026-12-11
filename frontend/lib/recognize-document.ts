@@ -1,8 +1,7 @@
 /**
- * Вызов модели зрения. Ключ только из окружения:
+ * Вызов модели зрения xAI. Ключ только из окружения:
  * DOCUMENT_SCAN_API_KEY (см. frontend/.env.example).
- * DOCUMENT_SCAN_API_BASE — необязательно, по умолчанию https://api.openai.com/v1
- * DOCUMENT_SCAN_MODEL — необязательно, по умолчанию gpt-4o
+ * Адрес и модель зафиксированы: https://api.x.ai/v1 и grok-2-vision-1212.
  */
 
 const SYSTEM_PROMPT = `You extract fields from one photo of one identity document.
@@ -60,17 +59,8 @@ function apiKey(): string {
   return key;
 }
 
-function completionsUrl(): string {
-  const base = (process.env.DOCUMENT_SCAN_API_BASE || "https://api.openai.com/v1").replace(
-    /\/$/,
-    "",
-  );
-  return `${base}/chat/completions`;
-}
-
-function modelName(): string {
-  return process.env.DOCUMENT_SCAN_MODEL?.trim() || "gpt-4o";
-}
+const XAI_CHAT_COMPLETIONS_URL = "https://api.x.ai/v1/chat/completions";
+const XAI_VISION_MODEL = "grok-2-vision-1212";
 
 function messageText(content: unknown): string {
   if (typeof content === "string") return content;
@@ -103,7 +93,7 @@ export async function recognizeDocumentSide(input: {
 }): Promise<unknown> {
   const key = apiKey();
   const body = {
-    model: modelName(),
+    model: XAI_VISION_MODEL,
     temperature: 0,
     max_tokens: 2000,
     response_format: { type: "json_object" },
@@ -130,7 +120,7 @@ export async function recognizeDocumentSide(input: {
 
   let response: Response;
   try {
-    response = await fetch(completionsUrl(), {
+    response = await fetch(XAI_CHAT_COMPLETIONS_URL, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${key}`,
