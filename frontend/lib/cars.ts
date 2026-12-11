@@ -59,6 +59,8 @@ export type CatalogCar = {
   registrationNumber: string | null;
   reviewCount: number;
   vehicleUse: string | null;
+  vehicleType: string | null;
+  coverUrl: string | null;
 };
 
 export type GalleryPhoto = {
@@ -224,6 +226,8 @@ function toCatalogCar(car: Car): CatalogCar {
     registrationNumber: null,
     reviewCount: reviewsFor(car.id).length,
     vehicleUse: null,
+    vehicleType: null,
+    coverUrl: null,
   };
 }
 

@@ -1,6 +1,14 @@
 // Supabase Postgres for the portal. The in-memory modules still run the app.
 // Generate the client with: npm run db:generate
 // DATABASE_URL is the transaction pooler (6543). DIRECT_URL is the session pooler (5432).
+//
+// Provider is PostgreSQL. A local SQLite file is not a drop-in replacement:
+// @db.Uuid and String[] are Postgres-only. To experiment with SQLite, switch
+// provider to "sqlite", set url = "file:./dev.db", remove directUrl, and replace
+// those column types before migrating.
+//
+// Role catalog (DRIVER, LESSOR, TAXI_PARTNER, CAR_SERVICE, CAR_WASH, INSURER)
+// is seeded by prisma/seed.js: npx prisma db seed
 
 generator client {
   provider = "prisma-client-js"
@@ -23,98 +31,303 @@ enum CarClass {
   first   @map("первый")
 }
 
-/// Portal profile. Id is the Supabase auth.users id. A passenger is not a User.
-model User {
-  id             String   @id @db.Uuid
-  kind           UserKind
-  fullName       String?
-  email          String?  @unique
-  phone          String?
-  /// driver, owner. Empty for a legal entity.
-  roles          String[]
-  companyName    String?
-  /// Account PESEL for an individual. Not shown in the public catalog.
-  pesel          String?
-  /// Account NIP for a legal entity.
-  nip            String?
-  vatStatus      String?
-  vatName        String?
-  vatAddress     String?
-  vatRegon       String?
-  vatFetchedAt   DateTime?
-  /// мойка, шиномонтаж, осмотр, озонация. Empty for an individual.
-  services       String[]
-  stationAddress String?
-  connectionPaid Boolean  @default(false)
-  createdAt      DateTime @default(now())
+enum ProfileType {
+  INDIVIDUAL
+  LEGAL_ENTITY
+}
 
-  cars        Car[]
-  inspections Inspection[]
+enum VerificationStatus {
+  UNVERIFIED
+  PENDING
+  VERIFIED
+  REJECTED
+}
+
+enum AllowedProfileType {
+  INDIVIDUAL
+  LEGAL_ENTITY
+  BOTH
+}
+
+enum RoleCode {
+  DRIVER
+  LESSOR
+  TAXI_PARTNER
+  CAR_SERVICE
+  CAR_WASH
+  INSURER
+}
+
+enum MemberRole {
+  OWNER
+  DISPATCHER
+  ACCOUNTANT
+  MECHANIC
+}
+
+/// Status of a role attached to a profile. New links start as MODERATION.
+enum RoleStatus {
+  ACTIVE
+  SUSPENDED
+  MODERATION
+}
+
+enum DocumentType {
+  ID_CARD
+  PESEL_PROOF
+  NIP_CERTIFICATE
+  REGISTRATION
+  LICENSE
+  INSURANCE
+  OTHER
+  PASSPORT
+  COMPANY_PROOF
+  RESIDENCE_PERMIT
+}
+
+enum FactSource {
+  PASSPORT
+  ID_CARD
+  COMPANY_DOCUMENT
+  MANUAL
+  REGISTRATION
+  RESIDENCE_PERMIT
+  IDENTITY_CARD
+}
+
+enum FactStatus {
+  DRAFT
+  PENDING
+  CONFIRMED
+  REJECTED
+}
+
+enum DocumentStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+/// Login account. Id is the Supabase auth.users id. A passenger is not a User.
+/// kind, roles, companyName, nip, and services stay so the current cabinet keeps working.
+/// New ownership goes through Profile.
+model User {
+  id              String    @id @db.Uuid
+  kind            UserKind
+  fullName        String?
+  email           String?   @unique
+  phone           String?
+  /// driver, owner. Empty for a legal entity.
+  roles           String[]
+  companyName     String?
+  /// Account PESEL for an individual. Not shown in the public catalog.
+  pesel           String?
+  /// Account NIP for a legal entity.
+  nip             String?
+  vatStatus       String?
+  vatName         String?
+  vatAddress      String?
+  /// Adres stałego miejsca prowadzenia działalności from the VAT whitelist workingAddress.
+  vatWorkingAddress String?
+  /// registrationLegalDate from the VAT whitelist, YYYY-MM-DD.
+  vatRegistrationDate String?
+  vatRegon        String?
+  vatFetchedAt    DateTime?
+  /// мойка, шиномонтаж, осмотр, озонация. Empty for an individual.
+  services        String[]
+  stationAddress  String?
+  connectionPaid  Boolean   @default(false)
+  /// Birth date decoded from PESEL, DD.MM.YYYY. Empty when the person has no PESEL.
+  birthDate       String?
+  /// Sex decoded from PESEL: мужской or женский. Empty when the person has no PESEL.
+  sex             String?
+  /// Local password hash. Empty when Supabase Auth stores the password.
+  passwordHash    String?
+  isPlatformAdmin Boolean   @default(false)
+  createdAt       DateTime  @default(now())
+
+  cars          Car[]
+  inspections   Inspection[]
+  ownedProfiles Profile[]       @relation("ProfileOwner")
+  memberships   ProfileMember[]
+}
+
+/// Legal subject that owns deals. One user has at most one INDIVIDUAL profile and many companies.
+/// The individual limit is not expressible as a plain Prisma unique. After migrate, add:
+/// CREATE UNIQUE INDEX "Profile_one_individual_per_owner" ON "Profile" ("ownerUserId") WHERE type = 'INDIVIDUAL';
+model Profile {
+  id                 String             @id @default(cuid())
+  type               ProfileType
+  ownerUserId        String             @db.Uuid
+  owner              User               @relation("ProfileOwner", fields: [ownerUserId], references: [id])
+  name               String
+  taxId              String?
+  iban               String?
+  verificationStatus VerificationStatus @default(UNVERIFIED)
+  /// Shown when verification is rejected, for example «ФИО не совпадает».
+  verificationComment String?
+  /// Individual who registered without PESEL. They can view, not take identified roles.
+  isAnonymous        Boolean            @default(false)
+  /// True when this individual profile was opened with a valid PESEL.
+  hasPesel           Boolean            @default(false)
+  createdAt          DateTime           @default(now())
+
+  members      ProfileMember[]
+  profileRoles ProfileRole[]
+  documents    Document[]
+  facts        ProfileFact[]
+  cars         Car[]
+
+  @@index([ownerUserId])
+  @@index([type])
+  @@index([taxId])
+}
+
+/// Person working inside a profile. The profile owner is also stored as OWNER.
+model ProfileMember {
+  id          String     @id @default(cuid())
+  profileId   String
+  profile     Profile    @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  userId      String     @db.Uuid
+  user        User       @relation(fields: [userId], references: [id])
+  memberRole  MemberRole
+  /// Known values: profile.read, profile.update, members.invite, members.manage,
+  /// documents.upload, documents.review, cars.manage, finance.read.
+  permissions String[]
+  createdAt   DateTime   @default(now())
+
+  @@unique([profileId, userId])
+  @@index([userId])
+}
+
+/// Workspace catalog. Fill it with prisma/seed.js, not by hand in each environment.
+model Role {
+  id                 String             @id @default(cuid())
+  code               RoleCode           @unique
+  allowedProfileType AllowedProfileType
+  profileRoles       ProfileRole[]
+  documents          Document[]
+}
+
+/// Role enabled on one profile. attachRole creates MODERATION; activateRole sets ACTIVE.
+model ProfileRole {
+  id        String     @id @default(cuid())
+  profileId String
+  profile   Profile    @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  roleId    String
+  role      Role       @relation(fields: [roleId], references: [id])
+  status    RoleStatus @default(MODERATION)
+  createdAt DateTime   @default(now())
+
+  @@unique([profileId, roleId])
+  @@index([profileId, status])
+}
+
+/// File attached to a profile, optionally to one catalog role.
+model Document {
+  id              String         @id @default(cuid())
+  profileId       String
+  profile         Profile        @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  roleId          String?
+  role            Role?          @relation(fields: [roleId], references: [id])
+  docType         DocumentType
+  fileUrl         String
+  expiresAt       DateTime?
+  status          DocumentStatus @default(PENDING)
+  rejectionReason String?
+  createdAt       DateTime       @default(now())
+
+  @@index([profileId, status])
+  @@index([roleId])
+}
+
+/// One checked field of a profile. Source says where the value came from.
+model ProfileFact {
+  id        String     @id @default(cuid())
+  profileId String
+  profile   Profile    @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  field     String
+  label     String
+  value     String
+  source    FactSource
+  status    FactStatus @default(DRAFT)
+  comment   String?
+  updatedAt DateTime   @updatedAt
+
+  @@unique([profileId, field])
+  @@index([profileId])
 }
 
 /// One owner, many cars. Class, certificate, and QR come from an inspection.
 model Car {
-  id                           String    @id @default(cuid())
-  ownerId                      String    @db.Uuid
-  owner                        User      @relation(fields: [ownerId], references: [id])
-  make                         String
-  model                        String
-  year                         Int
-  vin                          String
-  ownerName                    String
+  id                               String    @id @default(cuid())
+  /// Login account that confirmed the registration. Kept for the current HTTP API.
+  ownerId                          String    @db.Uuid
+  owner                            User      @relation(fields: [ownerId], references: [id])
+  /// Profile that owns the car. Nullable so existing rows migrate before a backfill.
+  ownerProfileId                   String?
+  ownerProfile                     Profile?  @relation(fields: [ownerProfileId], references: [id])
+  make                             String
+  model                            String
+  year                             Int
+  vin                              String
+  ownerName                        String
   /// A — numer rejestracyjny, also the public review QR key. Empty when unrecognized.
-  registrationNumber           String?   @unique
+  registrationNumber               String?   @unique
   /// D.2. Empty when the document shows dashes or the field was not recognized.
-  vehicleType                  String?
+  vehicleType                      String?
   /// C.1.2. Not shown in the public catalog.
-  pesel                        String?
-  ownerPostalCode              String?
-  ownerCity                    String?
-  ownerStreet                  String?
-  ownerBuilding                String?
-  secondOwnerName              String?
-  secondOwnerPesel             String?
-  secondOwnerPostalCode        String?
-  secondOwnerCity              String?
-  secondOwnerStreet            String?
-  secondOwnerBuilding          String?
+  pesel                            String?
+  ownerPostalCode                  String?
+  ownerCity                        String?
+  ownerStreet                      String?
+  ownerBuilding                    String?
+  secondOwnerName                  String?
+  secondOwnerPesel                 String?
+  secondOwnerPostalCode            String?
+  secondOwnerCity                  String?
+  secondOwnerStreet                String?
+  secondOwnerBuilding              String?
   /// True when C.1 and C.2 name different people.
-  twoOwners                    Boolean   @default(false)
+  twoOwners                        Boolean   @default(false)
   /// «Такси» when the back says TAXI, otherwise «Авто для регистрации в такси».
-  vehicleUse                   String?
-  registrationCertificatePhoto String
+  vehicleUse                       String?
+  registrationCertificatePhoto     String
   registrationCertificateBackPhoto String?
-  ownerPassportPhoto           String
-  confirmedByUser              Boolean   @default(false)
-  rodoAccepted                 Boolean   @default(false)
-  rodoAcceptedAt               DateTime?
-  photoStyle                   String    @default("unified")
-  photoBackground              String    @default("unified")
-  photoFront                   String?
-  photoSide                    String?
-  photoRear                    String?
-  photoInterior                String?
+  ownerPassportPhoto               String
+  confirmedByUser                  Boolean   @default(false)
+  rodoAccepted                     Boolean   @default(false)
+  rodoAcceptedAt                   DateTime?
+  photoStyle                       String    @default("unified")
+  photoBackground                  String    @default("unified")
+  photoFront                       String?
+  photoSide                        String?
+  photoRear                        String?
+  photoInterior                    String?
   /// Improved real photos. Empty until the six uploads are processed once.
-  photoFrontLeft               String?
-  photoFrontRight              String?
-  photoRearLeft                String?
-  photoRearRight               String?
-  photoDashboard               String?
-  photoRearSeats               String?
+  photoFrontLeft                   String?
+  photoFrontRight                  String?
+  photoRearLeft                    String?
+  photoRearRight                   String?
+  photoDashboard                   String?
+  photoRearSeats                   String?
   /// Catalog views built from the owner's photos.
-  photoPassenger               String?
-  photoDriver                  String?
-  carClass                     CarClass?
-  certificateId                String?   @unique
-  qrId                         String?   @unique
-  contactsHiddenUntilRequest   Boolean   @default(true)
-  createdAt                    DateTime  @default(now())
+  photoPassenger                   String?
+  photoDriver                      String?
+  carClass                         CarClass?
+  certificateId                    String?   @unique
+  qrId                             String?   @unique
+  contactsHiddenUntilRequest       Boolean   @default(true)
+  createdAt                        DateTime  @default(now())
 
-  inspections  Inspection[]
-  reviews      Review[]
-  sourcePhotos CarSourcePhoto[]
+  inspections   Inspection[]
+  reviews       Review[]
+  sourcePhotos  CarSourcePhoto[]
   minimalPhotos CarMinimalPhoto[]
-  studioPhotos CarStudioPhoto[]
+  studioPhotos  CarStudioPhoto[]
+
+  @@index([ownerId])
+  @@index([ownerProfileId])
 }
 
 /// Photos the owner uploaded. Catalog views are stored on the car itself.

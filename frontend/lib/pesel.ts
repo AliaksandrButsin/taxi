@@ -64,6 +64,25 @@ export function decodePesel(value: string): PeselDecode {
   };
 }
 
+const NIP_WEIGHTS = [6, 5, 7, 2, 3, 4, 5, 6, 7] as const;
+
+/** Ten digits and the Polish NIP checksum. Returns the digits, or null when the value is not a NIP. */
+export function normalizeNip(value: string): string | null {
+  const digits = value.replace(/\D/g, "");
+  if (!/^\d{10}$/.test(digits)) {
+    return null;
+  }
+  let sum = 0;
+  for (let index = 0; index < NIP_WEIGHTS.length; index += 1) {
+    sum += NIP_WEIGHTS[index] * Number(digits[index]);
+  }
+  const check = sum % 11;
+  if (check === 10 || check !== Number(digits[9])) {
+    return null;
+  }
+  return digits;
+}
+
 export function peselHint(decoded: PeselDecode): string | null {
   if (decoded.ok) {
     return null;

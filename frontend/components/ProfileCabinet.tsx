@@ -1,12 +1,11 @@
 "use client";
 
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { FormEvent, useEffect, useState } from "react";
 import CarQr from "@/components/CarQr";
 import PhotoGallery from "@/components/PhotoGallery";
+import { Button } from "@/components/ui/Button";
 import { ownersDiffer, VEHICLE_USES, type VehicleUse } from "@/lib/registration";
-import { decodePesel, peselHint } from "@/lib/pesel";
 import {
   addSourcePhotos,
   deleteAccount,
@@ -15,19 +14,23 @@ import {
   generateCatalogPhotos,
   processMinimalPhotos,
   processStudioPhotos,
+  formatVatDate,
   getProfile,
-  lookupVat,
-  saveProfile,
+  getVerification,
   updateCar,
   type Profile,
   type ProfileCar,
-  type ProfileVat,
+  type VerificationView,
 } from "@/lib/profile-api";
 import { reviewPageUrl } from "@/lib/reviews-api";
+import { OfficeHeader, officeTitle } from "@/components/OfficeNav";
+import VerificationOffice from "@/components/VerificationOffice";
+import VerificationMark, { markStatus, type MarkStatus } from "@/components/VerificationMark";
+import { useWorkspace } from "@/components/WorkspaceContext";
 import { supabase } from "@/lib/supabase";
 
 const inputClass =
-  "mt-1 w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-sm outline-none ring-amber-700 focus:ring-2";
+  "mt-1 w-full rounded-xl border border-line bg-surface px-3 py-2 text-sm outline-none ring-accent focus:ring-2";
 
 function Field({
   label,
@@ -46,20 +49,81 @@ function Field({
   );
 }
 
+function shown(value: string): string {
+  return value.trim() || "—";
+}
+
+const FACT_FIELD: Record<string, string> = {
+  Имя: "givenNames",
+  Фамилия: "surname",
+  PESEL: "pesel",
+  "Дата рождения": "birthDate",
+  Название: "companyName",
+  NIP: "nip",
+};
+
+function fieldMark(label: string, verification: VerificationView | null): MarkStatus | null {
+  const fact = verification?.facts.find((item) => item.field === FACT_FIELD[label]);
+  return markStatus(fact?.status ?? verification?.status);
+}
+
+function FactRows({ rows, verification }: { rows: Array<[string, string]>; verification: VerificationView | null }) {
+  return (
+    <dl className="mt-4 space-y-1 text-sm text-ink">
+      {rows.map(([label, value]) => {
+        const mark = fieldMark(label, verification);
+        return (
+          <div key={label} className="flex items-center gap-2">
+            <span>
+              <span className="text-muted">{label}: </span>
+              {value}
+            </span>
+            {mark ? <VerificationMark status={mark} /> : null}
+          </div>
+        );
+      })}
+    </dl>
+  );
+}
+
+function IndividualFacts({ profile, verification }: { profile: Profile; verification: VerificationView | null }) {
+  const rows: Array<[string, string]> = [
+    ["Имя", shown(profile.firstName)],
+    ["Фамилия", shown(profile.lastName)],
+    ["PESEL", shown(profile.pesel)],
+    ["Дата рождения", shown(profile.birthDate || profile.peselInfo?.birthDate || "")],
+    ["Пол", shown(profile.sex || profile.peselInfo?.sex || "")],
+    ["E-mail", shown(profile.email ?? "")],
+  ];
+  return <FactRows rows={rows} verification={verification} />;
+}
+
+function CompanyFacts({ profile, verification }: { profile: Profile; verification: VerificationView | null }) {
+  const address = profile.vat?.workingAddress || profile.vat?.address || "";
+  const rows = [
+    profile.vat?.name || profile.companyName ? ["Название", profile.vat?.name || profile.companyName] : null,
+    profile.nip ? ["NIP", profile.nip] : null,
+    profile.vat?.status ? ["Статус VAT", profile.vat.status] : null,
+    address ? ["Адрес", address] : null,
+    profile.vat?.registrationDate ? ["Дата регистрации", formatVatDate(profile.vat.registrationDate)] : null,
+    profile.vat?.regon ? ["REGON", profile.vat.regon] : null,
+  ].filter((row): row is [string, string] => row !== null && row[1].length > 0);
+  if (rows.length === 0) {
+    return null;
+  }
+  return <FactRows rows={rows} verification={verification} />;
+}
+
 function asVehicleUse(value: string): VehicleUse {
   return value === "Такси" ? "Такси" : "Авто для регистрации в такси";
 }
 
 export default function ProfileCabinet() {
   const router = useRouter();
+  const { accessToken, workspace } = useWorkspace();
+  const [verification, setVerification] = useState<VerificationView | null>(null);
   const [ready, setReady] = useState(false);
   const [profile, setProfile] = useState<Profile | null>(null);
-  const [kind, setKind] = useState<"individual" | "legal_entity" | "">("");
-  const [fullName, setFullName] = useState("");
-  const [pesel, setPesel] = useState("");
-  const [nip, setNip] = useState("");
-  const [companyName, setCompanyName] = useState("");
-  const [vat, setVat] = useState<ProfileVat | null>(null);
   const [cars, setCars] = useState<ProfileCar[]>([]);
   const [tabs, setTabs] = useState<Record<string, "info" | "extra">>({});
   const [confirmCar, setConfirmCar] = useState<string | null>(null);
@@ -71,8 +135,8 @@ export default function ProfileCabinet() {
     let ignore = false;
     supabase.auth.getSession().then(async ({ data }) => {
       const token = data.session?.access_token;
-      if (!token) {
-        router.replace("/login");
+        if (!token) {
+        router.replace("/login?next=/profile");
         return;
       }
       try {
@@ -81,12 +145,6 @@ export default function ProfileCabinet() {
           return;
         }
         setProfile(loaded);
-        setKind(loaded.kind ?? "");
-        setFullName(loaded.fullName);
-        setPesel(loaded.pesel);
-        setNip(loaded.nip);
-        setCompanyName(loaded.companyName);
-        setVat(loaded.vat);
         setCars(loaded.cars);
       } catch (loadError) {
         if (!ignore) {
@@ -103,6 +161,28 @@ export default function ProfileCabinet() {
     };
   }, [router]);
 
+  useEffect(() => {
+    if (!accessToken || !workspace) {
+      setVerification(null);
+      return;
+    }
+    let ignore = false;
+    getVerification(accessToken, workspace.id)
+      .then((loaded) => {
+        if (!ignore) {
+          setVerification(loaded);
+        }
+      })
+      .catch(() => {
+        if (!ignore) {
+          setVerification(null);
+        }
+      });
+    return () => {
+      ignore = true;
+    };
+  }, [accessToken, workspace]);
+
   async function tokenOrRedirect(): Promise<string | null> {
     const token = (await supabase.auth.getSession()).data.session?.access_token;
     if (!token) {
@@ -114,61 +194,6 @@ export default function ProfileCabinet() {
 
   function replaceCar(next: ProfileCar) {
     setCars((current) => current.map((car) => (car.id === next.id ? next : car)));
-  }
-
-  async function onSaveProfile(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setError(null);
-    if (kind !== "individual" && kind !== "legal_entity") {
-      setError("Выберите тип: физлицо или юрлицо");
-      return;
-    }
-    const token = await tokenOrRedirect();
-    if (!token) {
-      return;
-    }
-    setPending("profile");
-    try {
-      const saved = await saveProfile(token, { kind, fullName, pesel, nip, companyName });
-      setProfile(saved);
-      setPesel(saved.pesel);
-      setNip(saved.nip);
-      setCompanyName(saved.companyName);
-      setVat(saved.vat);
-    } catch (saveError) {
-      setError(saveError instanceof Error ? saveError.message : "Не удалось сохранить профиль");
-    } finally {
-      setPending(null);
-    }
-  }
-
-  async function onVat() {
-    setError(null);
-    const token = await tokenOrRedirect();
-    if (!token) {
-      return;
-    }
-    setPending("vat");
-    try {
-      const result = await lookupVat(token, nip);
-      if (!result.found) {
-        setVat(null);
-        setError("В белом списке VAT не найден");
-        return;
-      }
-      setNip(result.nip);
-      setCompanyName(result.name);
-      setVat({
-        name: result.name,
-        status: result.status,
-        address: result.address,
-        regon: result.regon,
-      });
-    } catch (vatError) {
-      setError(vatError instanceof Error ? vatError.message : "Не удалось подтянуть данные VAT");
-    } finally {
-      setPending(null);
-    }
   }
 
   async function onSaveCar(car: ProfileCar) {
@@ -296,133 +321,82 @@ export default function ProfileCabinet() {
     setPending("account");
     try {
       await deleteAccount(token);
-      await supabase.auth.signOut();
-      router.replace("/");
-      router.refresh();
+      await supabase.auth.signOut().catch(() => undefined);
+      window.location.assign("/");
     } catch (deleteError) {
       const message = deleteError instanceof Error ? deleteError.message : "Не удалось удалить аккаунт";
-      setError(message);
       if (message.includes("Данные кабинета удалены")) {
-        await supabase.auth.signOut();
-        router.replace("/");
+        await supabase.auth.signOut().catch(() => undefined);
+        window.location.assign("/");
+        return;
       }
+      setError(message);
       setPending(null);
     }
   }
 
-  const decoded = decodePesel(pesel);
-  const peselText = pesel.trim().length === 0 ? null : peselHint(decoded);
-
   if (!ready || !profile) {
     return (
       <main className="mx-auto max-w-6xl px-6 py-16">
-        <p className="text-sm text-stone-600">{error ?? "Открываем кабинет…"}</p>
+        <p className="text-sm text-muted">{error ?? "Открываем кабинет…"}</p>
       </main>
     );
   }
 
   return (
     <main className="mx-auto max-w-6xl px-6 py-10">
-      <h1 className="text-3xl font-semibold tracking-tight">Личный кабинет</h1>
-      <p className="mt-2 text-sm text-stone-600">{profile.email ?? "Почта не указана"}</p>
+      <OfficeHeader
+        title={officeTitle(profile.kind === "individual")}
+        email={profile.kind === "individual" ? undefined : profile.email}
+      >
+        {profile.kind === "individual" ? (
+          <IndividualFacts
+            profile={profile}
+            verification={verification?.profileType === "INDIVIDUAL" ? verification : null}
+          />
+        ) : (
+          <CompanyFacts
+            profile={profile}
+            verification={verification?.profileType === "LEGAL_ENTITY" ? verification : null}
+          />
+        )}
+      </OfficeHeader>
       {error ? <p className="mt-4 text-sm text-red-700">{error}</p> : null}
-
-      <form onSubmit={onSaveProfile} className="mt-8 space-y-4 rounded-2xl border border-stone-200 bg-white p-5">
-        <fieldset className="space-y-2 text-sm">
-          <legend className="font-medium">Тип</legend>
-          <label className="flex items-center gap-2">
-            <input
-              type="radio"
-              name="kind"
-              checked={kind === "individual"}
-              onChange={() => setKind("individual")}
-            />
-            Физлицо
-          </label>
-          <label className="flex items-center gap-2">
-            <input
-              type="radio"
-              name="kind"
-              checked={kind === "legal_entity"}
-              onChange={() => setKind("legal_entity")}
-            />
-            Юрлицо
-          </label>
-        </fieldset>
-
-        {kind === "individual" ? (
-          <>
-            <Field label="Имя и фамилия" value={fullName} onChange={setFullName} />
-            <Field label="PESEL" value={pesel} onChange={setPesel} />
-            {decoded.ok ? (
-              <p className="text-sm text-stone-700">
-                Дата рождения: {decoded.birthDate}. Пол: {decoded.sex}.
-              </p>
-            ) : peselText ? (
-              <p className="text-sm text-stone-500">{peselText}</p>
-            ) : null}
-          </>
-        ) : null}
-
-        {kind === "legal_entity" ? (
-          <>
-            <Field label="Название" value={companyName} onChange={setCompanyName} />
-            <Field label="NIP" value={nip} onChange={setNip} />
-            <button
-              type="button"
-              onClick={() => void onVat()}
-              disabled={pending !== null}
-              className="rounded-full border border-stone-300 px-4 py-2 text-sm disabled:opacity-60"
-            >
-              {pending === "vat" ? "Подтягиваем…" : "Подтянуть данные"}
-            </button>
-            {vat ? (
-              <dl className="space-y-1 text-sm text-stone-700">
-                <div>Название: {vat.name || "—"}</div>
-                <div>Статус VAT: {vat.status || "—"}</div>
-                <div>Адрес: {vat.address || "—"}</div>
-                <div>REGON: {vat.regon || "—"}</div>
-              </dl>
-            ) : null}
-          </>
-        ) : null}
-
-        <button
-          type="submit"
-          disabled={pending !== null || kind === ""}
-          className="rounded-full bg-stone-900 px-5 py-3 text-sm font-medium text-white hover:bg-stone-700 disabled:opacity-60"
-        >
-          {pending === "profile" ? "Сохраняем…" : "Сохранить профиль"}
-        </button>
-      </form>
+      <VerificationOffice
+        onUpdated={() => {
+          supabase.auth.getSession().then(async ({ data }) => {
+            const token = data.session?.access_token;
+            if (!token) {
+              return;
+            }
+            const loaded = await getProfile(token);
+            setProfile(loaded);
+            if (workspace) {
+              setVerification(await getVerification(token, workspace.id));
+            }
+          }).catch(() => undefined);
+        }}
+      />
 
       <section className="mt-10">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 className="text-2xl font-semibold">Мои автомобили</h2>
-          <Link
-            href="/add-car"
-            className="rounded-full bg-stone-900 px-5 py-3 text-sm font-medium text-white hover:bg-stone-700"
-          >
-            Добавить авто
-          </Link>
-        </div>
+        <h2 className="text-2xl font-semibold">Мои автомобили</h2>
         {cars.length === 0 ? (
-          <p className="mt-4 text-sm text-stone-600">Пока нет автомобилей.</p>
+          <p className="mt-4 text-sm text-muted">Пока нет автомобилей.</p>
         ) : (
           <ul className="mt-4 space-y-6">
             {cars.map((car) => {
               const tab = tabs[car.id] ?? "info";
               const use = asVehicleUse(car.vehicleUse);
-              const two = ownersDiffer({ ...car, vehicleUse: use, twoOwners: false });
+              const two = ownersDiffer(car);
               return (
-                <li key={car.id} className="rounded-2xl border border-stone-200 bg-white p-5">
+                <li key={car.id} className="rounded-card border border-line bg-surface p-5">
                   <h3 className="text-xl font-semibold">
                     {car.make} {car.model}
                   </h3>
                   {car.registrationNumber ? (
                     <CarQr registrationNumber={car.registrationNumber} />
                   ) : (
-                    <p className="mt-2 text-sm text-stone-500">
+                    <p className="mt-2 text-sm text-muted">
                       QR появится, когда будет регистрационный номер.
                     </p>
                   )}
@@ -430,14 +404,14 @@ export default function ProfileCabinet() {
                     <button
                       type="button"
                       onClick={() => setTabs((current) => ({ ...current, [car.id]: "info" }))}
-                      className={`rounded-full px-3 py-2 ${tab === "info" ? "bg-stone-900 text-white" : "border border-stone-300"}`}
+                      className={`rounded-button px-3 py-2 ${tab === "info" ? "bg-accent text-ink" : "border border-line bg-surface"}`}
                     >
                       Информация
                     </button>
                     <button
                       type="button"
                       onClick={() => setTabs((current) => ({ ...current, [car.id]: "extra" }))}
-                      className={`rounded-full px-3 py-2 ${tab === "extra" ? "bg-stone-900 text-white" : "border border-stone-300"}`}
+                      className={`rounded-button px-3 py-2 ${tab === "extra" ? "bg-accent text-ink" : "border border-line bg-surface"}`}
                     >
                       Дополнительные возможности
                     </button>
@@ -445,7 +419,7 @@ export default function ProfileCabinet() {
 
                   {tab === "info" ? (
                     <div className="mt-5 space-y-4">
-                      <p className="text-sm text-stone-600">
+                      <p className="text-sm text-muted">
                         {two
                           ? "В техпаспорте указаны два владельца."
                           : "Указан один владелец."}
@@ -523,11 +497,11 @@ export default function ProfileCabinet() {
                       <div>
                         <h4 className="text-sm font-medium">Загруженные фото</h4>
                         {car.sourcePhotos.length === 0 ? (
-                          <p className="mt-2 text-sm text-stone-500">Фото пока нет.</p>
+                          <p className="mt-2 text-sm text-muted">Фото пока нет.</p>
                         ) : (
                           <ul className="mt-3 grid grid-cols-2 gap-3 md:grid-cols-3">
                             {car.sourcePhotos.map((photo, index) => (
-                              <li key={photo.id} className="rounded-2xl border border-stone-200 p-3 text-sm">
+                              <li key={photo.id} className="rounded-card border border-line p-3 text-sm">
                                 {/* eslint-disable-next-line @next/next/no-img-element */}
                                 <img
                                   src={photo.url}
@@ -546,7 +520,7 @@ export default function ProfileCabinet() {
                             ))}
                           </ul>
                         )}
-                        <label className="mt-3 block text-xs text-amber-800">
+                        <label className="mt-3 block text-xs text-ink">
                           Добавить фото
                           <input
                             type="file"
@@ -562,43 +536,42 @@ export default function ProfileCabinet() {
                             }}
                           />
                         </label>
-                        <p className="mt-3 text-xs text-stone-500">
+                        <p className="mt-3 text-xs text-muted">
                           Для внешних фото нужно реальное фото спереди-сбоку. Салон слегка улучшается только по настоящим фото салона.
                         </p>
                         <div className="mt-4 flex flex-wrap gap-3">
-                          <button
+                          <Button
                             type="button"
                             disabled={pending !== null || car.sourcePhotos.length === 0}
                             onClick={() => void onGenerateCatalog(car)}
-                            className="rounded-full bg-amber-800 px-5 py-3 text-sm font-medium text-white disabled:opacity-60"
                           >
                             {pending === `catalog:${car.id}`
                               ? "Формируем фото…"
                               : "Сформировать фото для каталога"}
-                          </button>
-                          <button
+                          </Button>
+                          <Button
                             type="button"
+                            variant="secondary"
                             disabled={pending !== null || car.sourcePhotos.length === 0}
                             onClick={() => void onProcessMinimal(car)}
-                            className="rounded-full border border-amber-800 px-5 py-3 text-sm font-medium text-amber-900 disabled:opacity-60"
                           >
                             {pending === `minimal:${car.id}`
                               ? "Обрабатываем фото…"
                               : "Обработать фото (минимум)"}
-                          </button>
-                          <button
+                          </Button>
+                          <Button
                             type="button"
+                            variant="secondary"
                             disabled={pending !== null || car.sourcePhotos.length === 0}
                             onClick={() => void onProcessStudio(car)}
-                            className="rounded-full border border-stone-400 px-5 py-3 text-sm font-medium text-stone-900 disabled:opacity-60"
                           >
                             {pending === `studio:${car.id}` ? "Делаем студию…" : "Студийная обработка"}
-                          </button>
+                          </Button>
                         </div>
-                        <p className="mt-3 text-xs text-stone-500">
+                        <p className="mt-3 text-xs text-muted">
                           Минимальная обработка оставляет ту же машину, надписи, наклейки и повреждения. Фон становится светлым. Лампа TAXI с крыши убирается. Крупные кадры повреждений добавляются в конец.
                         </p>
-                        <p className="mt-2 text-xs text-stone-500">
+                        <p className="mt-2 text-xs text-muted">
                           Студийная обработка ставит автомобиль по центру круглого подиума на светло-серой циклораме. Ракурс, лампа TAXI, наклейки, номер и повреждения остаются как на исходном фото.
                         </p>
                         {car.catalogPhotos.length > 0 ? (
@@ -638,7 +611,7 @@ export default function ProfileCabinet() {
                       <div>
                         <h4 className="text-sm font-medium">Отзывы</h4>
                         {car.reviews.length === 0 ? (
-                          <p className="mt-2 text-sm text-stone-600">Отзывов пока нет.</p>
+                          <p className="mt-2 text-sm text-muted">Отзывов пока нет.</p>
                         ) : (
                           <ul className="mt-2 space-y-2">
                             {car.reviews.map((review) => (
@@ -646,43 +619,34 @@ export default function ProfileCabinet() {
                                 <p className="font-medium">
                                   {review.reviewer} · {review.rating}/5
                                 </p>
-                                <p className="text-stone-600">{review.text}</p>
+                                <p className="text-muted">{review.text}</p>
                               </li>
                             ))}
                           </ul>
                         )}
                       </div>
                       <div className="flex flex-wrap gap-3">
-                        <button
-                          type="button"
-                          disabled={pending !== null}
-                          onClick={() => void onSaveCar(car)}
-                          className="rounded-full bg-stone-900 px-5 py-3 text-sm font-medium text-white disabled:opacity-60"
-                        >
+                        <Button type="button" disabled={pending !== null} onClick={() => void onSaveCar(car)}>
                           {pending === `car:${car.id}` ? "Сохраняем…" : "Сохранить авто"}
-                        </button>
+                        </Button>
                         {confirmCar === car.id ? (
                           <button
                             type="button"
                             disabled={pending !== null}
                             onClick={() => void onDeleteCar(car.id)}
-                            className="rounded-full border border-red-300 px-5 py-3 text-sm text-red-700"
+                            className="rounded-button border border-red-300 px-5 py-3 text-sm text-red-700"
                           >
                             Да, удалить авто
                           </button>
                         ) : (
-                          <button
-                            type="button"
-                            onClick={() => setConfirmCar(car.id)}
-                            className="rounded-full border border-stone-300 px-5 py-3 text-sm"
-                          >
+                          <Button type="button" variant="secondary" onClick={() => setConfirmCar(car.id)}>
                             Удалить авто
-                          </button>
+                          </Button>
                         )}
                       </div>
                     </div>
                   ) : (
-                    <dl className="mt-5 space-y-2 text-sm text-stone-700">
+                    <dl className="mt-5 space-y-2 text-sm text-muted">
                       <div>Класс: {car.carClass ?? "не присвоен"}</div>
                       <div>Сертификат: {car.certificate}</div>
                       <div>
@@ -701,9 +665,9 @@ export default function ProfileCabinet() {
         )}
       </section>
 
-      <section className="mt-12 rounded-2xl border border-red-200 bg-white p-5">
+      <section className="mt-12 rounded-card border border-red-200 bg-surface p-5">
         <h2 className="text-lg font-semibold">Удалить аккаунт</h2>
-        <p className="mt-2 text-sm text-stone-600">
+        <p className="mt-2 text-sm text-muted">
           Будут удалены профиль, автомобили и вход. Чтобы подтвердить, введите УДАЛИТЬ.
         </p>
         <input
@@ -716,7 +680,7 @@ export default function ProfileCabinet() {
           type="button"
           disabled={pending !== null || accountPhrase !== "УДАЛИТЬ"}
           onClick={() => void onDeleteAccount()}
-          className="mt-4 block rounded-full border border-red-300 px-5 py-3 text-sm text-red-700 disabled:opacity-60"
+          className="mt-4 block rounded-button border border-red-300 px-5 py-3 text-sm text-red-700 disabled:opacity-60"
         >
           {pending === "account" ? "Удаляем…" : "Удалить аккаунт"}
         </button>

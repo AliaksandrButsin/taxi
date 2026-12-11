@@ -48,6 +48,32 @@ async function postForm(token: string, path: string, form: FormData): Promise<Re
   }
 }
 
+export type UploadKind = "registration" | "identity" | "car" | "unknown";
+
+export type ClassifiedUploads = {
+  kinds: UploadKind[];
+  labels: string[];
+  sideMessage: string;
+};
+
+export async function classifyUploads(token: string, form: FormData): Promise<ClassifiedUploads> {
+  const response = await postForm(token, "/api/cars/classify", form);
+  const payload = (await response.json().catch(() => null)) as
+    | { kinds?: unknown; labels?: unknown; sideMessage?: unknown; error?: string }
+    | null;
+  if (!response.ok) {
+    throw new Error(payload?.error ?? "Не удалось определить типы файлов");
+  }
+  if (!payload || !Array.isArray(payload.kinds)) {
+    throw new Error("Сервер не вернул типы файлов");
+  }
+  const kinds = payload.kinds.map((kind) =>
+    kind === "registration" || kind === "identity" || kind === "car" ? kind : "unknown",
+  );
+  const labels = Array.isArray(payload.labels) ? payload.labels.filter((label): label is string => typeof label === "string") : [];
+  return { kinds, labels, sideMessage: typeof payload.sideMessage === "string" ? payload.sideMessage : "" };
+}
+
 export async function recognizeRegistration(
   token: string,
   form: FormData,

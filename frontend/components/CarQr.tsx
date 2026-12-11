@@ -37,14 +37,14 @@ export default function CarQr({ registrationNumber }: { registrationNumber: stri
             alt={`QR-код, открывает ${url}`}
             width={240}
             height={240}
-            className="rounded-xl border border-stone-200"
+            className="rounded-xl border border-line"
           />
         ) : (
-          <p className="text-sm text-stone-500">Готовим QR-код…</p>
+          <p className="text-sm text-muted">Готовим QR-код…</p>
         )}
       </a>
-      <figcaption className="mt-2 text-sm text-stone-600">
-        <a href={url} className="font-medium text-amber-800 hover:underline">
+      <figcaption className="mt-2 text-sm text-muted">
+        <a href={url} className="font-medium font-medium text-ink underline decoration-accent decoration-2 underline-offset-4">
           {url}
         </a>
       </figcaption>

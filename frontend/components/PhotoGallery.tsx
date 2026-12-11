@@ -33,7 +33,7 @@ export default function PhotoGallery({ photos }: { photos: GalleryShot[] }) {
   }, [index, photos.length]);
 
   if (photos.length === 0) {
-    return <p className="mt-4 text-sm text-stone-600">Фото пока нет.</p>;
+    return <p className="mt-4 text-sm text-muted">Фото пока нет.</p>;
   }
 
   function step(delta: number) {
@@ -53,11 +53,11 @@ export default function PhotoGallery({ photos }: { photos: GalleryShot[] }) {
             <button
               type="button"
               onClick={() => setIndex(photoIndex)}
-              className="w-full overflow-hidden rounded-2xl border border-stone-200 bg-white text-left"
+              className="w-full overflow-hidden rounded-card border border-line bg-surface text-left"
             >
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src={photo.src} alt={photo.alt} className="h-36 w-full object-cover" />
-              <span className="block px-3 py-2 text-sm text-stone-700">{photo.alt}</span>
+              <span className="block px-3 py-2 text-sm text-muted">{photo.alt}</span>
             </button>
           </li>
         ))}
@@ -79,7 +79,7 @@ export default function PhotoGallery({ photos }: { photos: GalleryShot[] }) {
             <button
               type="button"
               onClick={() => setIndex(null)}
-              className="absolute -top-3 right-0 rounded-full bg-white px-3 py-1 text-sm"
+              className="absolute -top-3 right-0 rounded-full bg-surface px-3 py-1 text-sm"
             >
               Закрыть
             </button>
@@ -88,14 +88,14 @@ export default function PhotoGallery({ photos }: { photos: GalleryShot[] }) {
                 <button
                   type="button"
                   onClick={() => step(-1)}
-                  className="absolute left-0 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white px-3 py-2 text-sm"
+                  className="absolute left-0 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-surface px-3 py-2 text-sm"
                 >
                   Назад
                 </button>
                 <button
                   type="button"
                   onClick={() => step(1)}
-                  className="absolute right-0 top-1/2 translate-x-1/2 -translate-y-1/2 rounded-full bg-white px-3 py-2 text-sm"
+                  className="absolute right-0 top-1/2 translate-x-1/2 -translate-y-1/2 rounded-full bg-surface px-3 py-2 text-sm"
                 >
                   Дальше
                 </button>

@@ -1,4 +1,10 @@
-import { markAsCarOwner, requireIndividual, type UserId } from "../users";
+import {
+  assertCarOwnerProfile,
+  canViewProfileCars,
+  requireProfile,
+  type ProfileId,
+  type UserId,
+} from "../users";
 
 export type CarId = string;
 export type QrId = string;
@@ -34,7 +40,14 @@ export interface RodoConsent {
 
 export interface Car {
   readonly id: CarId;
+  /**
+   * Login account that confirmed the registration.
+   * Kept for older lookups. The profile in ownerProfileId is the owner.
+   * TODO: cars-http.ts and profile-http.ts still load cars by this user id only.
+   */
   readonly ownerId: UserId;
+  /** Profile that owns the car. Required. */
+  readonly ownerProfileId: ProfileId;
   readonly techPassport: TechPassport;
   readonly registrationCertificatePhoto: string;
   readonly ownerPassportPhoto: string;
@@ -49,7 +62,10 @@ export interface Car {
 }
 
 export interface AddCarInput {
-  ownerId: UserId;
+  /** Profile that will own the car. */
+  ownerProfileId: ProfileId;
+  /** User performing the registration. Defaults to the profile owner. */
+  ownerUserId?: UserId;
   registrationCertificatePhoto: string;
   ownerPassportPhoto: string;
   /** Tech-passport fields after AI extraction and the user's confirmation. */
@@ -68,13 +84,17 @@ export const carRoutes = {
   "POST /cars": "addCar",
   "GET /cars/:id": "getCar",
   "GET /cars/qr/:qrId": "getCarByQr",
+  /** TODO: drop once callers use GET /profiles/:profileId/cars. */
   "GET /users/:ownerId/cars": "listCarsByOwner",
+  "GET /profiles/:profileId/cars": "listCarsByProfile",
 } as const;
 
 const cars = new Map<CarId, Car>();
 const vins = new Map<string, CarId>();
 const qrIndex = new Map<QrId, CarId>();
+/** TODO: user-id index is compatibility only. New reads go through carsByProfile. */
 const carsByOwner = new Map<UserId, CarId[]>();
+const carsByProfile = new Map<ProfileId, CarId[]>();
 
 let carSequence = 0;
 let qrSequence = 0;
@@ -138,14 +158,21 @@ function saveCar(car: Car): Car {
   return car;
 }
 
+/**
+ * Registers a car to a profile.
+ * The acting user must be the profile owner or a member with cars.manage.
+ */
 export function addCar(input: AddCarInput): Car {
-  requireIndividual(input.ownerId);
   if (input.confirmedByUser !== true) {
     throw new Error("Extracted tech-passport data must be confirmed by the user");
   }
   if (input.rodoConsentAccepted !== true) {
     throw new Error("Polish RODO/GDPR storage consent is required");
   }
+
+  const profile = requireProfile(input.ownerProfileId);
+  const actorUserId = input.ownerUserId ?? profile.ownerUserId;
+  const ownerProfileId = assertCarOwnerProfile(profile.id, actorUserId);
 
   const techPassport = assertTechPassport(input.techPassport);
   if (vins.has(techPassport.vin)) {
@@ -158,10 +185,10 @@ export function addCar(input: AddCarInput): Car {
   );
   const ownerPassportPhoto = requiredText(input.ownerPassportPhoto, "ownerPassportPhoto");
 
-  markAsCarOwner(input.ownerId);
   const car: Car = {
     id: nextCarId(),
-    ownerId: input.ownerId,
+    ownerId: actorUserId,
+    ownerProfileId,
     techPassport,
     registrationCertificatePhoto,
     ownerPassportPhoto,
@@ -179,14 +206,29 @@ export function addCar(input: AddCarInput): Car {
   };
   saveCar(car);
   vins.set(techPassport.vin, car.id);
-  const owned = carsByOwner.get(input.ownerId) ?? [];
+  const owned = carsByOwner.get(actorUserId) ?? [];
   owned.push(car.id);
-  carsByOwner.set(input.ownerId, owned);
+  carsByOwner.set(actorUserId, owned);
+  const listed = carsByProfile.get(ownerProfileId) ?? [];
+  listed.push(car.id);
+  carsByProfile.set(ownerProfileId, listed);
   return car;
 }
 
-export function getCar(id: CarId): Car | undefined {
-  return cars.get(id);
+function assertCanViewCars(profileId: ProfileId, actorUserId: UserId): void {
+  if (!canViewProfileCars(profileId, actorUserId)) {
+    throw new Error("Not allowed to view cars for this profile");
+  }
+}
+
+/** One car, when this user may view the profile that owns it. Missing cars stay undefined. */
+export function getCar(id: CarId, actorUserId: UserId): Car | undefined {
+  const car = cars.get(id);
+  if (!car) {
+    return undefined;
+  }
+  assertCanViewCars(car.ownerProfileId, actorUserId);
+  return car;
 }
 
 export function requireCar(id: CarId): Car {
@@ -202,8 +244,20 @@ export function getCarByQr(qrId: QrId): Car | undefined {
   return carId ? cars.get(carId) : undefined;
 }
 
+/**
+ * Cars whose registration was confirmed by this user.
+ * TODO: prefer listCarsByProfile. This misses cars a member registered for a shared profile.
+ */
 export function listCarsByOwner(ownerId: UserId): readonly Car[] {
   const ids = carsByOwner.get(ownerId) ?? [];
+  return ids.map((id) => cars.get(id)).filter((car): car is Car => car !== undefined);
+}
+
+/** Cars of one profile. The user must be a member or hold cars.view / cars.manage. */
+export function listCarsByProfile(profileId: ProfileId, actorUserId: UserId): readonly Car[] {
+  requireProfile(profileId);
+  assertCanViewCars(profileId, actorUserId);
+  const ids = carsByProfile.get(profileId) ?? [];
   return ids.map((id) => cars.get(id)).filter((car): car is Car => car !== undefined);
 }
 

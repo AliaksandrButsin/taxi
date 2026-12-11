@@ -27,12 +27,12 @@ export default function AuthNav() {
   }, []);
 
   if (!ready) {
-    return <span className="text-stone-400">…</span>;
+    return <span className="text-muted">…</span>;
   }
 
   if (!signedIn) {
     return (
-      <Link href="/login" className="hover:text-amber-800">
+      <Link href="/login" className="hover:underline">
         Войти
       </Link>
     );
@@ -40,17 +40,16 @@ export default function AuthNav() {
 
   return (
     <>
-      <Link href="/profile" className="hover:text-amber-800">
-        Кабинет
-      </Link>
-      <Link href="/add-car" className="hover:text-amber-800">
-        Добавить авто
+      <Link href="/profile" className="hover:underline">
+        Личный офис
       </Link>
       <button
         type="button"
-        className="hover:text-amber-800"
+        className="hover:underline"
         onClick={() => {
-          void supabase.auth.signOut();
+          void supabase.auth.signOut().finally(() => {
+            window.location.assign("/");
+          });
         }}
       >
         Выйти

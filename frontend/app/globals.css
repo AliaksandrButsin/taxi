@@ -2,7 +2,43 @@
 @tailwind components;
 @tailwind utilities;
 
+:root {
+  /* Backgrounds */
+  --bg-page: #f5f6f8;
+  --bg-surface: #ffffff;
+  --bg-subtle: #eef0f4;
+
+  /* Text */
+  --text-primary: #18181b;
+  --text-secondary: #6b7280;
+  --text-on-accent: #18181b;
+
+  /* Accent */
+  --accent-yellow: #ffcc00;
+  --accent-yellow-hover: #f2c200;
+
+  /* Success */
+  --success-bg: #dcfce7;
+  --success-text: #15803d;
+
+  /* Borders */
+  --border-default: #e5e7eb;
+
+  /* Radius */
+  --radius-card: 16px;
+  --radius-button: 10px;
+  --radius-badge: 6px;
+}
+
 body {
-  color: #1c1917;
-  background: #f6f3ee;
+  background: var(--bg-page);
+  color: var(--text-primary);
+  font-family: var(--font-inter), "Inter", system-ui, sans-serif;
+}
+
+h1,
+h2,
+.price {
+  font-family: var(--font-manrope), "Manrope", sans-serif;
+  font-variant-numeric: tabular-nums;
 }

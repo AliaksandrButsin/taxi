@@ -8,10 +8,30 @@ const config: Config = {
   ],
   theme: {
     extend: {
-      backgroundImage: {
-        'gradient-radial': 'radial-gradient(var(--tw-gradient-stops))',
-        'gradient-conic':
-          'conic-gradient(from 180deg at 50% 50%, var(--tw-gradient-stops))',
+      colors: {
+        page: "var(--bg-page)",
+        surface: "var(--bg-surface)",
+        subtle: "var(--bg-subtle)",
+        ink: "var(--text-primary)",
+        muted: "var(--text-secondary)",
+        accent: {
+          DEFAULT: "var(--accent-yellow)",
+          hover: "var(--accent-yellow-hover)",
+        },
+        success: {
+          bg: "var(--success-bg)",
+          text: "var(--success-text)",
+        },
+        line: "var(--border-default)",
+      },
+      borderRadius: {
+        card: "var(--radius-card)",
+        button: "var(--radius-button)",
+        badge: "var(--radius-badge)",
+      },
+      fontFamily: {
+        sans: ["var(--font-inter)", "Inter", "system-ui", "sans-serif"],
+        display: ["var(--font-manrope)", "Manrope", "sans-serif"],
       },
     },
   },

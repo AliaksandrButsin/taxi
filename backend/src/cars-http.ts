@@ -50,7 +50,8 @@ export type PhotoUpload = {
 export type CarUpload = {
   registrationFront: PhotoUpload;
   registrationBack: PhotoUpload;
-  ownerPassport: PhotoUpload;
+  ownerPassport?: PhotoUpload;
+  passportPhotoUrl?: string;
   carPhotos: PhotoUpload[];
   rodoAccepted: boolean;
   registration: ConfirmedRegistration;
@@ -198,6 +199,8 @@ type CatalogCar = {
   registrationNumber: string | null;
   reviewCount: number;
   vehicleUse: string | null;
+  vehicleType: string | null;
+  coverUrl: string | null;
 };
 
 type PublicReview = {
@@ -226,6 +229,7 @@ type CatalogRow = {
   qrId: string | null;
   registrationNumber: string | null;
   vehicleUse: string | null;
+  vehicleType: string | null;
   photoFront: string | null;
   photoSide: string | null;
   photoRear: string | null;
@@ -289,6 +293,8 @@ function toCatalogCar(car: CatalogRow): CatalogCar {
     registrationNumber: car.registrationNumber,
     reviewCount: car._count.reviews,
     vehicleUse: car.vehicleUse,
+    vehicleType: car.vehicleType,
+    coverUrl: catalogGallery(car).find((photo) => photo.url)?.url ?? null,
   };
 }
 
@@ -390,9 +396,14 @@ export async function createCarFromUpload(
       "registration-certificate-back",
       upload.registrationBack.bytes,
     );
-    const passportFile = await storePhoto(dir, "owner-passport", upload.ownerPassport.bytes);
     const fields = upload.registration;
     const prefix = `uploads/${uploadId}`;
+    const ownerPassportPhoto = upload.ownerPassport
+      ? `${prefix}/${await storePhoto(dir, "owner-passport", upload.ownerPassport.bytes)}`
+      : upload.passportPhotoUrl;
+    if (!ownerPassportPhoto) {
+      throw new CarUploadError("Сначала подтвердите личность или компанию в личном офисе", 403);
+    }
     await ensureRegistrationAvailable(fields.registrationNumber);
     const created = await prisma.car.create({
       data: {
@@ -420,7 +431,7 @@ export async function createCarFromUpload(
         qrId: fields.registrationNumber,
         registrationCertificatePhoto: `${prefix}/${registrationFile}`,
         registrationCertificateBackPhoto: `${prefix}/${registrationBackFile}`,
-        ownerPassportPhoto: `${prefix}/${passportFile}`,
+        ownerPassportPhoto,
         confirmedByUser: true,
         rodoAccepted: true,
         rodoAcceptedAt: new Date(),

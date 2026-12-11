@@ -1,7 +1,10 @@
 export const VEHICLE_USES = ["Такси", "Авто для регистрации в такси"] as const;
 export type VehicleUse = (typeof VEHICLE_USES)[number];
 
+export type DocumentKind = "permanent" | "temporary";
+
 export type RegistrationDraft = {
+  documentKind: DocumentKind;
   year: string;
   ownerName: string;
   pesel: string;
@@ -20,6 +23,13 @@ export type RegistrationDraft = {
   vehicleType: string;
   model: string;
   vin: string;
+  firstRegistrationDate: string;
+  issueDate: string;
+  validUntil: string;
+  issuingAuthority: string;
+  blankNumber: string;
+  fuel: string;
+  massNotes: string;
   vehicleUse: VehicleUse;
   twoOwners: boolean;
 };
@@ -41,8 +51,24 @@ function same(left: string, right: string): boolean {
   return left.toLocaleLowerCase("pl") === right.toLocaleLowerCase("pl");
 }
 
+type OwnerFields = Pick<
+  RegistrationDraft,
+  | "ownerName"
+  | "pesel"
+  | "postalCode"
+  | "city"
+  | "street"
+  | "building"
+  | "secondOwnerName"
+  | "secondPesel"
+  | "secondPostalCode"
+  | "secondCity"
+  | "secondStreet"
+  | "secondBuilding"
+>;
+
 /** Same rule as the server: C.2 is a second owner only when a filled part differs from C.1. */
-export function ownersDiffer(draft: RegistrationDraft): boolean {
+export function ownersDiffer(draft: OwnerFields): boolean {
   const pairs: Array<[string, string]> = [
     [meaningful(draft.secondOwnerName), meaningful(draft.ownerName)],
     [meaningful(draft.secondPesel), meaningful(draft.pesel)],
@@ -82,6 +108,13 @@ const TEXT_KEYS = [
   "vehicleType",
   "model",
   "vin",
+  "firstRegistrationDate",
+  "issueDate",
+  "validUntil",
+  "issuingAuthority",
+  "blankNumber",
+  "fuel",
+  "massNotes",
 ] as const;
 
 export function completeDraft(value: RegistrationDraft): RegistrationDraft {
@@ -91,6 +124,7 @@ export function completeDraft(value: RegistrationDraft): RegistrationDraft {
       draft[key] = "";
     }
   }
+  draft.documentKind = draft.documentKind === "temporary" ? "temporary" : "permanent";
   draft.twoOwners = ownersDiffer(draft);
   return draft;
 }

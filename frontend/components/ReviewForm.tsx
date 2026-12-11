@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { FormEvent, useEffect, useState } from "react";
 import { getReviewCar, leaveReview, type PublicReview, type ReviewCar } from "@/lib/reviews-api";
+import { Button } from "@/components/ui/Button";
 
 export default function ReviewForm({ registrationNumber }: { registrationNumber: string }) {
   const [car, setCar] = useState<ReviewCar | null>(null);
@@ -54,21 +55,21 @@ export default function ReviewForm({ registrationNumber }: { registrationNumber:
 
   return (
     <main className="mx-auto max-w-xl px-6 py-16">
-      <p className="text-sm text-stone-500">Отзыв без регистрации</p>
+      <p className="text-sm text-muted">Отзыв без регистрации</p>
       <h1 className="mt-2 text-3xl font-semibold tracking-tight">
         {car ? `${car.make} ${car.model}` : "Автомобиль"}
       </h1>
-      <p className="mt-2 text-sm text-stone-600">Номер {registrationNumber}</p>
+      <p className="mt-2 text-sm text-muted">Номер {registrationNumber}</p>
       {car ? (
-        <dl className="mt-4 space-y-1 text-sm text-stone-700">
+        <dl className="mt-4 space-y-1 text-sm text-muted">
           <div>Марка: {car.make}</div>
           <div>Модель: {car.model}</div>
           <div>Год: {car.year > 0 ? car.year : "не указан"}</div>
         </dl>
       ) : null}
-      {status === "loading" ? <p className="mt-8 text-sm text-stone-600">Загрузка…</p> : null}
+      {status === "loading" ? <p className="mt-8 text-sm text-muted">Загрузка…</p> : null}
       {status === "missing" ? (
-        <p className="mt-8 text-sm text-stone-600">
+        <p className="mt-8 text-sm text-muted">
           Автомобиля с таким регистрационным номером нет.
         </p>
       ) : null}
@@ -76,7 +77,7 @@ export default function ReviewForm({ registrationNumber }: { registrationNumber:
         <p className="mt-8 text-sm text-red-700">Не удалось открыть страницу отзыва.</p>
       ) : null}
       {thanks ? (
-        <p className="mt-6 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">
+        <p className="mt-6 rounded-card bg-success-bg px-4 py-3 text-sm text-success-text">
           Спасибо за отзыв
         </p>
       ) : null}
@@ -91,8 +92,8 @@ export default function ReviewForm({ registrationNumber }: { registrationNumber:
                     key={value}
                     className={`flex h-10 w-10 items-center justify-center rounded-full border text-sm ${
                       rating === value
-                        ? "border-stone-900 bg-stone-900 text-white"
-                        : "border-stone-300 bg-white"
+                        ? "border-ink bg-accent text-ink"
+                        : "border-line bg-surface"
                     }`}
                   >
                     <input
@@ -115,23 +116,19 @@ export default function ReviewForm({ registrationNumber }: { registrationNumber:
                 value={text}
                 onChange={(event) => setText(event.target.value)}
                 rows={4}
-                className="mt-1 w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-sm outline-none ring-amber-700 focus:ring-2"
+                className="mt-1 w-full rounded-xl border border-line bg-surface px-3 py-2 text-sm outline-none ring-accent focus:ring-2"
               />
             </label>
             {error ? <p className="text-sm text-red-700">{error}</p> : null}
-            <button
-              type="submit"
-              disabled={pending}
-              className="rounded-full bg-stone-900 px-5 py-3 text-sm font-medium text-white disabled:opacity-60"
-            >
+            <Button type="submit" disabled={pending}>
               {pending ? "Отправляем…" : "Оставить отзыв"}
-            </button>
+            </Button>
           </form>
           <ReviewList reviews={car.reviews} />
         </>
       ) : null}
       <p className="mt-8 text-sm">
-        <Link href="/catalog" className="text-amber-800 hover:underline">
+        <Link href="/catalog" className="font-medium text-ink underline decoration-accent decoration-2 underline-offset-4">
           В каталог
         </Link>
       </p>
@@ -144,7 +141,7 @@ function ReviewList({ reviews }: { reviews: PublicReview[] }) {
     <section className="mt-8">
       <h2 className="text-lg font-semibold">Отзывы</h2>
       {reviews.length === 0 ? (
-        <p className="mt-2 text-sm text-stone-600">Отзывов пока нет.</p>
+        <p className="mt-2 text-sm text-muted">Отзывов пока нет.</p>
       ) : (
         <ul className="mt-3 space-y-3">
           {reviews.map((review) => (
@@ -152,7 +149,7 @@ function ReviewList({ reviews }: { reviews: PublicReview[] }) {
               <p className="font-medium">
                 {review.reviewer} · {review.rating}/5
               </p>
-              <p className="text-stone-600">{review.text}</p>
+              <p className="text-muted">{review.text}</p>
             </li>
           ))}
         </ul>

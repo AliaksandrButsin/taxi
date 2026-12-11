@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 400" role="img" aria-label="Нет фото автомобиля">
+  <rect width="640" height="400" fill="#EEF0F4"/>
+  <rect x="48" y="48" width="544" height="304" rx="24" fill="#F7F8FA" stroke="#E5E7EB"/>
+  <path d="M168 248h304l-36-72c-6-12-18-20-32-20H236c-14 0-26 8-32 20l-36 72z" fill="#FFCC00"/>
+  <path d="M196 248h248" stroke="#18181B" stroke-width="8" stroke-linecap="round"/>
+  <circle cx="230" cy="268" r="28" fill="#18181B"/>
+  <circle cx="410" cy="268" r="28" fill="#18181B"/>
+  <circle cx="230" cy="268" r="12" fill="#EEF0F4"/>
+  <circle cx="410" cy="268" r="12" fill="#EEF0F4"/>
+  <text x="320" y="340" text-anchor="middle" fill="#6B7280" font-family="Inter, sans-serif" font-size="22">Нет фото</text>
+</svg>

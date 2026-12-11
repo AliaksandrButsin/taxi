@@ -68,10 +68,21 @@ export type ProfileCar = {
   reviews: ProfileReview[];
 };
 
+/** VAT whitelist dates arrive as YYYY-MM-DD. The cabinet shows DD.MM.YYYY. */
+export function formatVatDate(value: string): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!match) {
+    return value || "—";
+  }
+  return `${match[3]}.${match[2]}.${match[1]}`;
+}
+
 export type ProfileVat = {
   name: string;
   status: string;
   address: string;
+  workingAddress: string;
+  registrationDate: string;
   regon: string;
 };
 
@@ -80,7 +91,11 @@ export type Profile = {
   email: string | null;
   kind: "individual" | "legal_entity" | null;
   fullName: string;
+  firstName: string;
+  lastName: string;
   pesel: string;
+  birthDate: string;
+  sex: string;
   peselInfo: { birthDate: string; sex: "мужской" | "женский" } | null;
   nip: string;
   companyName: string;
@@ -96,6 +111,8 @@ export type VatLookup =
       name: string;
       status: string;
       address: string;
+      workingAddress: string;
+      registrationDate: string;
       regon: string;
     };
 
@@ -109,7 +126,10 @@ async function api(token: string, path: string, init: RequestInit = {}): Promise
         ...init.headers,
       },
     });
-  } catch {
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "AbortError") {
+      throw error;
+    }
     throw new Error("Не удалось связаться с сервером автомобилей");
   }
 }
@@ -123,6 +143,108 @@ async function read<T>(response: Response, fallback: string): Promise<T> {
     throw new Error(fallback);
   }
   return payload;
+}
+
+export type VerificationStatus = "UNVERIFIED" | "PENDING" | "VERIFIED" | "REJECTED";
+
+export type VerificationFact = {
+  field: string;
+  label: string;
+  value: string;
+  source: "PASSPORT" | "ID_CARD" | "COMPANY_DOCUMENT" | "MANUAL" | "REGISTRATION" | "RESIDENCE_PERMIT" | "IDENTITY_CARD";
+  status: "DRAFT" | "PENDING" | "CONFIRMED" | "REJECTED";
+  comment: string;
+};
+
+export type VerificationView = {
+  profileId: string;
+  profileType: "INDIVIDUAL" | "LEGAL_ENTITY";
+  status: VerificationStatus;
+  comment: string;
+  documentClass?: string;
+  classLabel?: string;
+  sideMessage?: string;
+  facts: VerificationFact[];
+};
+
+export async function getVerification(token: string, profileId: string): Promise<VerificationView> {
+  return read(
+    await api(token, `/api/profile/verification?profileId=${encodeURIComponent(profileId)}`, { method: "GET" }),
+    "Не удалось открыть верификацию",
+  );
+}
+
+export async function recognizeVerification(
+  token: string,
+  body: FormData,
+  signal?: AbortSignal,
+  onLine?: (text: string) => void,
+  path = "/api/profile/verification",
+): Promise<VerificationView> {
+  const response = await api(token, path, { method: "POST", body, signal });
+  const type = response.headers.get("content-type") ?? "";
+  if (!type.includes("ndjson")) {
+    return read(response, "Не удалось прочитать документ");
+  }
+  if (!response.body) {
+    throw new Error("Не удалось прочитать документ");
+  }
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let view: VerificationView | null = null;
+  let failure = "";
+  const take = (line: string) => {
+    if (!line.trim()) {
+      return;
+    }
+    const event = JSON.parse(line) as { text?: string; view?: VerificationView; error?: string };
+    if (event.text) {
+      onLine?.(event.text);
+    }
+    if (event.view) {
+      view = event.view;
+    }
+    if (event.error) {
+      failure = event.error;
+    }
+  };
+  while (true) {
+    const chunk = await reader.read();
+    if (chunk.done) {
+      break;
+    }
+    buffer += decoder.decode(chunk.value, { stream: true });
+    const lines = buffer.split("\n");
+    buffer = lines.pop() ?? "";
+    for (const line of lines) {
+      take(line);
+    }
+  }
+  if (buffer.trim()) {
+    take(buffer);
+  }
+  if (!view) {
+    throw new Error(failure || "Не удалось прочитать документ");
+  }
+  return view;
+}
+
+export async function submitVerificationForm(token: string, body: FormData): Promise<VerificationView> {
+  return read(
+    await api(token, "/api/profile/verification/submit", { method: "POST", body }),
+    "Не удалось отправить документ на проверку",
+  );
+}
+
+export async function submitVerification(
+  token: string,
+  body: { profileId: string; fields: Record<string, string>; confirmed?: boolean },
+): Promise<VerificationView> {
+  return read(
+    await api(token, "/api/profile/verification/submit", { method: "POST", body: JSON.stringify(body) }),
+    "Не удалось отправить документ на проверку",
+  );
 }
 
 export async function getProfile(token: string): Promise<Profile> {

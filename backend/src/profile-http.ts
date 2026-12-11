@@ -21,7 +21,15 @@ import {
 } from "./cars-http";
 import { isRemotePhoto } from "./photo-storage";
 import { confirmedFromFields } from "./registration-recognition";
+import { CAR_PHOTO_CLASSES, screenUploads } from "./document-agent";
 import { decodePesel, normalizeNip } from "./pesel";
+import {
+  getVerification,
+  readVerificationUpload,
+  recognizeStructured,
+  submitUploadedVerification,
+  submitVerification,
+} from "./verification-http";
 
 const VAT_SEARCH = "https://wykazpodatnikowvat.mf.gov.pl/api/search/nip";
 const MAX_JSON_BYTES = 100_000;
@@ -81,6 +89,9 @@ type VatCard = {
   name: string;
   status: string;
   address: string;
+  /** Adres stałego miejsca prowadzenia działalności. Empty when the whitelist has none. */
+  workingAddress: string;
+  registrationDate: string;
   regon: string;
 };
 
@@ -132,6 +143,16 @@ function sendJson(res: ServerResponse, status: number, body: unknown): void {
 
 function clean(value: string): string {
   return value.trim().replace(/\s+/g, " ");
+}
+
+/** Registration stores a placeholder instead of a person's name. */
+function personNames(fullName: string): { firstName: string; lastName: string } {
+  const name = fullName.trim();
+  if (name.length === 0 || name === "Физическое лицо") {
+    return { firstName: "", lastName: "" };
+  }
+  const parts = name.split(/\s+/);
+  return { firstName: parts[0] ?? "", lastName: parts.slice(1).join(" ") };
 }
 
 function text(value: string | null | undefined): string {
@@ -298,20 +319,58 @@ async function ownCar(ownerId: string, carId: string): Promise<StoredCar> {
   return car;
 }
 
+/** Fills address and registration date for cards saved before those columns existed. */
+async function refreshMissingVat(ownerId: string, user: Awaited<ReturnType<typeof prisma.user.findUnique>>) {
+  if (!user?.nip || !user.vatFetchedAt || user.vatRegistrationDate) {
+    return user;
+  }
+  const nip = normalizeNip(user.nip);
+  if (!nip) {
+    return user;
+  }
+  try {
+    const subject = await searchVatByNip(nip);
+    if (!subject) {
+      return user;
+    }
+    const legalProfile = await prisma.profile.findFirst({
+      where: { ownerUserId: ownerId, type: "LEGAL_ENTITY" },
+      select: { id: true },
+    });
+    return await prisma.user.update({
+      where: { id: ownerId },
+      data: {
+        vatWorkingAddress: subject.workingAddress || null,
+        vatRegistrationDate: subject.registrationDate || null,
+        ...(user.kind === "individual" && legalProfile ? { kind: "legal_entity" as const } : {}),
+      },
+    });
+  } catch {
+    return user;
+  }
+}
+
 export async function getProfile(owner: AuthOwner) {
-  const user = await prisma.user.findUnique({ where: { id: owner.id } });
+  const user = await refreshMissingVat(owner.id, await prisma.user.findUnique({ where: { id: owner.id } }));
   const cars = await prisma.car.findMany({
     where: { ownerId: owner.id },
     orderBy: { createdAt: "desc" },
     include: carInclude,
   });
   const decoded = user?.pesel ? decodePesel(user.pesel) : null;
+  const names = personNames(text(user?.fullName));
+  const birthDate = text(user?.birthDate) || (decoded && decoded.ok ? decoded.birthDate : "");
+  const sex = text(user?.sex) || (decoded && decoded.ok ? decoded.sex : "");
   return {
     id: owner.id,
-    email: owner.email,
+    email: text(user?.email) || owner.email,
     kind: user?.kind ?? null,
     fullName: text(user?.fullName),
+    firstName: names.firstName,
+    lastName: names.lastName,
     pesel: text(user?.pesel),
+    birthDate,
+    sex,
     peselInfo: decoded && decoded.ok ? { birthDate: decoded.birthDate, sex: decoded.sex } : null,
     nip: text(user?.nip),
     companyName: text(user?.companyName),
@@ -322,6 +381,8 @@ export async function getProfile(owner: AuthOwner) {
             name: text(user.vatName),
             status: text(user.vatStatus),
             address: text(user.vatAddress),
+            workingAddress: text(user.vatWorkingAddress),
+            registrationDate: text(user.vatRegistrationDate),
             regon: text(user.vatRegon),
           },
     cars: cars.map(toOwnerCar),
@@ -386,12 +447,14 @@ export async function saveProfile(owner: AuthOwner, body: Record<string, unknown
 }
 
 function warsawDate(): string {
-  return new Intl.DateTimeFormat("en-CA", {
+  const parts = new Intl.DateTimeFormat("en-CA", {
     timeZone: "Europe/Warsaw",
     year: "numeric",
     month: "2-digit",
     day: "2-digit",
-  }).format(new Date());
+  }).formatToParts(new Date());
+  const value = (type: Intl.DateTimeFormatPartTypes) => parts.find((part) => part.type === type)?.value ?? "";
+  return `${value("year")}-${value("month")}-${value("day")}`;
 }
 
 export function parseVatSubject(payload: unknown): VatCard | null {
@@ -410,9 +473,39 @@ export function parseVatSubject(payload: unknown): VatCard | null {
   return {
     name,
     status: typeof row.statusVat === "string" ? row.statusVat : "",
-    address: typeof row.residenceAddress === "string" ? row.residenceAddress : "",
+    address: typeof row.residenceAddress === "string" ? row.residenceAddress.trim() : "",
+    workingAddress: typeof row.workingAddress === "string" ? row.workingAddress.trim() : "",
+    registrationDate: typeof row.registrationLegalDate === "string" ? row.registrationLegalDate.trim() : "",
     regon: typeof row.regon === "string" ? row.regon : "",
   };
+}
+
+/** Looks up one NIP in the Ministry of Finance whitelist. The NIP must already be normalized. */
+export async function searchVatByNip(nip: string): Promise<VatCard | null> {
+  const url = `${VAT_SEARCH}/${nip}?date=${warsawDate()}`;
+  let response: Response;
+  try {
+    response = await fetch(url, { signal: AbortSignal.timeout(15_000) });
+  } catch {
+    throw new ProfileError("Белый список VAT не ответил", 502);
+  }
+  if (!response.ok) {
+    throw new ProfileError("Белый список VAT не ответил", 502);
+  }
+  return parseVatSubject(await response.json().catch(() => null));
+}
+
+/** Public check used by the registration form before an account exists. */
+export async function previewVat(rawNip: string) {
+  const nip = normalizeNip(rawNip);
+  if (!nip) {
+    throw new ProfileError("NIP некорректный", 400);
+  }
+  const subject = await searchVatByNip(nip);
+  if (!subject) {
+    return { found: false as const, nip };
+  }
+  return { found: true as const, nip, ...subject };
 }
 
 export async function lookupVat(owner: AuthOwner, rawNip: string) {
@@ -424,17 +517,7 @@ export async function lookupVat(owner: AuthOwner, rawNip: string) {
   if (!user || user.kind !== "legal_entity") {
     throw new ProfileError("Подтягивание данных VAT доступно для юрлица", 400);
   }
-  const url = `${VAT_SEARCH}/${nip}?date=${warsawDate()}`;
-  let response: Response;
-  try {
-    response = await fetch(url, { signal: AbortSignal.timeout(15_000) });
-  } catch {
-    throw new ProfileError("Белый список VAT не ответил", 502);
-  }
-  if (!response.ok) {
-    throw new ProfileError("Белый список VAT не ответил", 502);
-  }
-  const subject = parseVatSubject(await response.json().catch(() => null));
+  const subject = await searchVatByNip(nip);
   if (!subject) {
     return { found: false as const, nip };
   }
@@ -446,6 +529,8 @@ export async function lookupVat(owner: AuthOwner, rawNip: string) {
       vatName: subject.name,
       vatStatus: subject.status,
       vatAddress: subject.address,
+      vatWorkingAddress: subject.workingAddress || null,
+      vatRegistrationDate: subject.registrationDate || null,
       vatRegon: subject.regon,
       vatFetchedAt: new Date(),
     },
@@ -537,6 +622,11 @@ export async function addCarPhoto(
   accessToken: string,
 ) {
   const car = await ownCar(ownerId, carId);
+  const mediaType = photoMediaType(bytes);
+  if (!mediaType) {
+    throw new ProfileError("неопределенный формат", 422);
+  }
+  await screenUploads([{ bytes, mediaType }], CAR_PHOTO_CLASSES);
   const previous = car[SLOT_FIELD[slot]];
   const stored = await writeSlotPhoto(carId, slot, bytes);
   await prisma.car.update({
@@ -582,11 +672,22 @@ export async function readCarPhoto(
   return { bytes, type: photoMediaType(bytes) ?? "application/octet-stream" };
 }
 
-async function deleteAuthUser(token: string): Promise<void> {
+/** Removes the Supabase login. Sessions and identities cascade from auth.users. */
+async function deleteAuthUser(userId: string, token: string): Promise<void> {
+  try {
+    const removed = await prisma.$executeRaw`
+      DELETE FROM auth.users WHERE id = CAST(${userId} AS uuid)
+    `;
+    if (removed > 0) {
+      return;
+    }
+  } catch {
+    // The Auth API below is the fallback when the database role cannot delete the login.
+  }
   const url = process.env.SUPABASE_URL;
   const apiKey = process.env.SUPABASE_ANON_KEY;
   if (!url || !apiKey) {
-    throw new ProfileError("Задайте SUPABASE_URL и SUPABASE_ANON_KEY", 500);
+    throw new ProfileError("Не удалось отключить вход. Аккаунт не удалён.", 502);
   }
   const response = await fetch(`${url.replace(/\/$/, "")}/auth/v1/user`, {
     method: "DELETE",
@@ -595,31 +696,50 @@ async function deleteAuthUser(token: string): Promise<void> {
       Authorization: `Bearer ${token}`,
     },
   });
-  if (!response.ok) {
-    throw new ProfileError(
-      "Данные кабинета удалены, но учётную запись входа отключить не удалось",
-      502,
-    );
+  if (response.ok || response.status === 404) {
+    return;
   }
+  throw new ProfileError("Не удалось отключить вход. Аккаунт не удалён.", 502);
 }
 
 export async function deleteAccount(owner: AuthOwner, token: string, confirm: string): Promise<void> {
   if (confirm !== "УДАЛИТЬ") {
     throw new ProfileError("Введите УДАЛИТЬ, чтобы удалить аккаунт", 400);
   }
-  const cars = await prisma.car.findMany({ where: { ownerId: owner.id }, include: carInclude });
+  await deleteAuthUser(owner.id, token);
+  const ownedProfiles = await prisma.profile.findMany({
+    where: { ownerUserId: owner.id },
+    select: { id: true },
+  });
+  const profileIds = ownedProfiles.map((profile) => profile.id);
+  const cars = await prisma.car.findMany({
+    where: {
+      OR: [
+        { ownerId: owner.id },
+        ...(profileIds.length > 0 ? [{ ownerProfileId: { in: profileIds } }] : []),
+      ],
+    },
+    include: carInclude,
+  });
   const files = cars.flatMap((car) => storedFiles(car));
   await prisma.$transaction(async (tx) => {
     const ids = cars.map((car) => car.id);
     if (ids.length > 0) {
       await tx.review.deleteMany({ where: { carId: { in: ids } } });
       await tx.inspection.deleteMany({ where: { carId: { in: ids } } });
-      await tx.car.deleteMany({ where: { ownerId: owner.id } });
+      await tx.car.deleteMany({ where: { id: { in: ids } } });
     }
+    await tx.inspection.updateMany({
+      where: { serviceUserId: owner.id },
+      data: { serviceUserId: null },
+    });
+    if (profileIds.length > 0) {
+      await tx.profile.deleteMany({ where: { id: { in: profileIds } } });
+    }
+    await tx.profileMember.deleteMany({ where: { userId: owner.id } });
     await tx.user.deleteMany({ where: { id: owner.id } });
   });
   await Promise.all(files.map((file) => removeStoredFile(file, token).catch(() => undefined)));
-  await deleteAuthUser(token);
 }
 
 function readJson(req: IncomingMessage): Promise<Record<string, unknown>> {
@@ -787,6 +907,14 @@ export async function addSourcePhotos(
   accessToken: string,
 ) {
   const car = await ownCar(ownerId, carId);
+  const vision = photos.map((photo) => {
+    const mediaType = photoMediaType(photo.bytes);
+    if (!mediaType) {
+      throw new ProfileError("неопределенный формат", 422);
+    }
+    return { bytes: photo.bytes, mediaType };
+  });
+  await screenUploads(vision, CAR_PHOTO_CLASSES);
   await storeSourcePhotos(car.id, car.ownerId, photos, accessToken);
   return toOwnerCar(await ownCar(ownerId, carId));
 }
@@ -852,6 +980,9 @@ export async function makeStudioPhotos(ownerId: string, carId: string, accessTok
 type ProfileRoute =
   | { name: "profile" }
   | { name: "vat" }
+  | { name: "verification" }
+  | { name: "verificationStructured" }
+  | { name: "verificationSubmit" }
   | { name: "car"; id: string }
   | { name: "photos"; id: string }
   | { name: "photo"; id: string; slot: string }
@@ -867,6 +998,15 @@ function matchProfile(pathname: string): ProfileRoute | null {
   }
   if (pathname === "/api/profile/vat") {
     return { name: "vat" };
+  }
+  if (pathname === "/api/profile/verification/structured") {
+    return { name: "verificationStructured" };
+  }
+  if (pathname === "/api/profile/verification") {
+    return { name: "verification" };
+  }
+  if (pathname === "/api/profile/verification/submit") {
+    return { name: "verificationSubmit" };
   }
   const photo = /^\/api\/profile\/cars\/([^/]+)\/photos\/([^/]+)$/.exec(pathname);
   if (photo) {
@@ -936,6 +1076,72 @@ export async function dispatchProfile(
     const body = await readJson(req);
     await deleteAccount(owner, token, typeof body.confirm === "string" ? body.confirm : "");
     sendJson(res, 200, { deleted: true });
+    return;
+  }
+  if (route.name === "verification" && req.method === "GET") {
+    const profileId = new URL(req.url ?? "/", "http://127.0.0.1").searchParams.get("profileId") ?? "";
+    sendJson(res, 200, await getVerification(owner, profileId));
+    return;
+  }
+  if (route.name === "verificationStructured" && req.method === "POST") {
+    const upload = await readVerificationUpload(req);
+    const scan = new AbortController();
+    const stopScan = (why: string) => {
+      if (!scan.signal.aborted) {
+        scan.abort(new Error(why));
+      }
+    };
+    req.on("aborted", () =>
+      stopScan("Соединение с браузером прервалось до ответа модели. Если нажата «Остановить» или страница обновлена, сканирование на этом заканчивается."),
+    );
+    res.writeHead(200, {
+      "Content-Type": "application/x-ndjson; charset=utf-8",
+      "Cache-Control": "no-cache, no-transform",
+      "X-Accel-Buffering": "no",
+    });
+    let reported = false;
+    const progress = (text: string) => {
+      if (text.includes("Результат:")) {
+        reported = true;
+      }
+      res.write(`${JSON.stringify({ text })}\n`);
+    };
+    try {
+      const view = await recognizeStructured(owner, upload.profileId, upload.files, scan.signal, progress);
+      progress("Показ данных завершён. Результат: проверьте таблицу и подтвердите графы.");
+      res.write(`${JSON.stringify({ view })}\n`);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Не удалось прочитать документ";
+      if (!reported) {
+        progress(`Результат: ${message}.`);
+      }
+      res.write(`${JSON.stringify({ error: message })}\n`);
+    } finally {
+      res.end();
+    }
+    return;
+  }
+  if (route.name === "verificationSubmit" && req.method === "POST") {
+    const contentType = req.headers["content-type"] ?? "";
+    if (contentType.toLowerCase().includes("multipart/form-data")) {
+      const upload = await readVerificationUpload(req);
+      const buffers = upload.files.length > 0 ? upload.files : [upload.front, upload.back].filter((item): item is Buffer => Boolean(item));
+      sendJson(
+        res,
+        200,
+        await submitUploadedVerification(owner, {
+          profileId: upload.profileId,
+          documentClass: upload.documentClass,
+          confirmed: upload.confirmed,
+          fields: upload.fields,
+          extracted: upload.extracted,
+          files: buffers,
+        }),
+      );
+      return;
+    }
+    const body = await readJson(req);
+    sendJson(res, 200, await submitVerification(owner, body));
     return;
   }
   if (route.name === "vat" && req.method === "POST") {

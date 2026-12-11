@@ -1,4 +1,6 @@
 import Link from "next/link";
+import { CurrentWorkspace } from "@/components/WorkspaceSwitcher";
+import { buttonClass } from "@/components/ui/Button";
 
 const roles = [
   {
@@ -25,32 +27,33 @@ export default function HomePage() {
   return (
     <main>
       <section className="mx-auto max-w-6xl px-6 py-16">
-        <p className="text-sm font-medium uppercase tracking-wide text-amber-800">
+        <p className="inline-block rounded-badge bg-accent px-2 py-1 text-sm font-medium uppercase tracking-wide text-ink">
           Сертифицированные автомобили
         </p>
         <h1 className="mt-3 max-w-3xl text-4xl font-semibold tracking-tight sm:text-5xl">
           Каталог такси с осмотром, классом и отзывами по QR
         </h1>
-        <p className="mt-5 max-w-2xl text-lg text-stone-600">
+        <p className="mt-5 max-w-2xl text-lg text-muted">
           Один владелец может добавить несколько авто. Осмотр, сертификат и
           отзывы хранятся у конкретной машины, а не у аккаунта.
         </p>
         <Link
           href="/catalog"
-          className="mt-8 inline-block rounded-full bg-stone-900 px-5 py-3 text-sm font-medium text-white hover:bg-stone-700"
+          className={buttonClass("primary", "mt-8")}
         >
           Открыть каталог
         </Link>
+        <CurrentWorkspace />
       </section>
 
       <section className="mx-auto grid max-w-6xl gap-4 px-6 pb-8 md:grid-cols-3">
         {roles.map((role) => (
           <article
             key={role.title}
-            className="rounded-2xl border border-stone-200 bg-white p-5"
+            className="rounded-card border border-line bg-surface p-5"
           >
             <h2 className="text-lg font-semibold">{role.title}</h2>
-            <p className="mt-2 text-sm leading-6 text-stone-600">{role.text}</p>
+            <p className="mt-2 text-sm leading-6 text-muted">{role.text}</p>
           </article>
         ))}
       </section>
@@ -61,12 +64,12 @@ export default function HomePage() {
           {steps.map((step, index) => (
             <li
               key={step}
-              className="flex gap-4 rounded-2xl border border-stone-200 bg-white p-4"
+              className="flex gap-4 rounded-card border border-line bg-surface p-4"
             >
-              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-amber-100 text-sm font-semibold text-amber-900">
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-badge bg-accent text-sm font-semibold text-ink">
                 {index + 1}
               </span>
-              <p className="text-sm leading-6 text-stone-700">{step}</p>
+              <p className="text-sm leading-6 text-muted">{step}</p>
             </li>
           ))}
         </ol>

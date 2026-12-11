@@ -12,16 +12,33 @@ import {
 } from "./cars-http";
 import {
   RegistrationError,
+  assertCarPhotoPlates,
+  assertSameVehicle,
   confirmedFromFields,
+  recognizeExtraDocuments,
   recognizePolishRegistration,
 } from "./registration-recognition";
-import { ProfileError, dispatchProfile } from "./profile-http";
+import { ProfileError, dispatchProfile, previewVat } from "./profile-http";
+import { VerificationError, assertCarAllowed } from "./verification-http";
+import { ADD_CAR_CLASSES, CAR_PHOTO_CLASSES, screenUploads } from "./document-agent";
+import { RegisterError, registerSignedUpUser } from "./register-http";
 import { ReviewError, dispatchReviews } from "./reviews-http";
+import { WorkspaceError, listWorkspaceViews } from "./workspaces-http";
+import {
+  MembersError,
+  deleteProfileMember,
+  getProfileMembers,
+  inviteProfileMember,
+  updateProfileMember,
+} from "./members-http";
 
 const PORT = Number(process.env.PORT ?? "4000");
 const MAX_FILE_BYTES = 5 * 1024 * 1024;
 const MAX_REQUEST_BYTES = 80 * 1024 * 1024;
 const MAX_CAR_PHOTOS = 12;
+const MAX_OTHER_DOCUMENTS = 4;
+const MAX_DOCUMENTS = 15;
+const MAX_IDENTITY_DOCUMENTS = 2;
 const FILE_FIELDS = [
   "registrationFront",
   "registrationBack",
@@ -83,6 +100,36 @@ function applyCors(req: IncomingMessage, res: ServerResponse): void {
   res.setHeader("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS");
 }
 
+async function readJson(req: IncomingMessage): Promise<unknown> {
+  const raw = await readBody(req);
+  if (raw.trim().length === 0) {
+    return {};
+  }
+  try {
+    return JSON.parse(raw) as unknown;
+  } catch {
+    throw new MembersError("Некорректный JSON", 400);
+  }
+}
+
+function readBody(req: IncomingMessage): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    req.on("data", (chunk: Buffer) => {
+      size += chunk.length;
+      if (size > 20_000) {
+        reject(new MembersError("Слишком большой запрос", 413));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
+    req.on("error", reject);
+  });
+}
+
 function sendJson(res: ServerResponse, status: number, body: unknown): void {
   res.writeHead(status, { "Content-Type": "application/json; charset=utf-8" });
   res.end(JSON.stringify(body));
@@ -125,6 +172,9 @@ async function supabaseUser(token: string): Promise<AuthOwner | null> {
 type ParsedUpload = {
   files: Map<FileField, PhotoUpload>;
   carPhotos: PhotoUpload[];
+  otherDocuments: PhotoUpload[];
+  documents: PhotoUpload[];
+  identityDocuments: PhotoUpload[];
   fields: Record<string, string>;
 };
 
@@ -138,7 +188,7 @@ function parseUpload(req: IncomingMessage): Promise<ParsedUpload> {
     const parser = Busboy({
       headers: req.headers,
       limits: {
-        files: 16,
+        files: 24,
         fileSize: MAX_FILE_BYTES,
         fields: TEXT_FIELDS.length,
         fieldSize: 500,
@@ -146,6 +196,9 @@ function parseUpload(req: IncomingMessage): Promise<ParsedUpload> {
     });
     const files = new Map<FileField, { chunks: Buffer[]; truncated: boolean }>();
     const carPhotos: { chunks: Buffer[]; truncated: boolean }[] = [];
+    const otherDocuments: { chunks: Buffer[]; truncated: boolean }[] = [];
+    const documents: { chunks: Buffer[]; truncated: boolean }[] = [];
+    const identityDocuments: { chunks: Buffer[]; truncated: boolean }[] = [];
     const fields: Record<string, string> = {};
     let failed: CarUploadError | null = null;
     let settled = false;
@@ -173,6 +226,27 @@ function parseUpload(req: IncomingMessage): Promise<ParsedUpload> {
           return;
         }
         carPhotos.push(entry);
+      } else if (name === "documents") {
+        if (documents.length >= MAX_DOCUMENTS) {
+          stream.resume();
+          failed = new CarUploadError("Можно загрузить не больше 15 файлов", 400);
+          return;
+        }
+        documents.push(entry);
+      } else if (name === "identityDocuments") {
+        if (identityDocuments.length >= MAX_IDENTITY_DOCUMENTS) {
+          stream.resume();
+          failed = new CarUploadError("Можно загрузить не больше двух фото паспорта или ID", 400);
+          return;
+        }
+        identityDocuments.push(entry);
+      } else if (name === "otherDocuments") {
+        if (otherDocuments.length >= MAX_OTHER_DOCUMENTS) {
+          stream.resume();
+          failed = new CarUploadError("Можно приложить не больше 4 дополнительных документов", 400);
+          return;
+        }
+        otherDocuments.push(entry);
       } else if (!isFileField(name) || files.has(name)) {
         stream.resume();
         failed = new CarUploadError("Некорректный набор файлов", 400);
@@ -205,7 +279,7 @@ function parseUpload(req: IncomingMessage): Promise<ParsedUpload> {
         fail(failed);
         return;
       }
-      for (const file of [...files.values(), ...carPhotos]) {
+      for (const file of [...files.values(), ...carPhotos, ...otherDocuments, ...documents, ...identityDocuments]) {
         if (file.truncated) {
           fail(new CarUploadError("Каждое фото должно быть не больше 5 МБ", 413));
           return;
@@ -218,6 +292,9 @@ function parseUpload(req: IncomingMessage): Promise<ParsedUpload> {
       succeed({
         files: stored,
         carPhotos: carPhotos.map((file) => ({ bytes: Buffer.concat(file.chunks) })),
+        otherDocuments: otherDocuments.map((file) => ({ bytes: Buffer.concat(file.chunks) })),
+        documents: documents.map((file) => ({ bytes: Buffer.concat(file.chunks) })),
+        identityDocuments: identityDocuments.map((file) => ({ bytes: Buffer.concat(file.chunks) })),
         fields,
       });
     });
@@ -225,24 +302,42 @@ function parseUpload(req: IncomingMessage): Promise<ParsedUpload> {
   });
 }
 
-type CarsRoute = { id?: string; reviews: boolean; recognize: boolean };
+type CarsRoute = { id?: string; reviews: boolean; recognize: boolean; classify: boolean };
 
 function carsRoute(pathname: string): CarsRoute | null {
   if (pathname === "/api/cars") {
-    return { reviews: false, recognize: false };
+    return { reviews: false, recognize: false, classify: false };
   }
   if (pathname === "/api/cars/recognize") {
-    return { reviews: false, recognize: true };
+    return { reviews: false, recognize: true, classify: false };
+  }
+  if (pathname === "/api/cars/classify") {
+    return { reviews: false, recognize: false, classify: true };
   }
   const match = /^\/api\/cars\/([^/]+)(\/reviews)?$/.exec(pathname);
   if (!match) {
     return null;
   }
-  return { id: decodeURIComponent(match[1]), reviews: Boolean(match[2]), recognize: false };
+  return {
+    id: decodeURIComponent(match[1]),
+    reviews: Boolean(match[2]),
+    recognize: false,
+    classify: false,
+  };
 }
 
 function photoOf(files: Map<FileField, PhotoUpload>, name: FileField): PhotoUpload | undefined {
   return files.get(name);
+}
+
+function visionPhotos(files: PhotoUpload[]) {
+  return files.map((file) => {
+    const mediaType = photoMediaType(file.bytes);
+    if (!mediaType) {
+      throw new CarUploadError("Нужны фотографии JPEG, PNG или WebP", 400);
+    }
+    return { bytes: file.bytes, mediaType };
+  });
 }
 
 function requirePhoto(photo: PhotoUpload | undefined, message: string): PhotoUpload {
@@ -296,7 +391,69 @@ async function handleGet(route: CarsRoute, res: ServerResponse): Promise<void> {
 
 async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
   applyCors(req, res);
-  const pathname = new URL(req.url ?? "/", "http://127.0.0.1").pathname;
+  const url = new URL(req.url ?? "/", "http://127.0.0.1");
+  const pathname = url.pathname;
+  if (pathname === "/api/workspaces") {
+    if (req.method === "OPTIONS") {
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+    if (req.method !== "GET") {
+      req.resume();
+      sendJson(res, 405, { error: "Метод не поддерживается" });
+      return;
+    }
+    const viewer = await requireOwner(req, "Войдите, чтобы открыть личный офис");
+    sendJson(res, 200, await listWorkspaceViews(viewer));
+    return;
+  }
+  const memberOne = /^\/api\/profiles\/([^/]+)\/members\/([^/]+)$/.exec(pathname);
+  if (memberOne) {
+    if (req.method === "OPTIONS") {
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+    const profileId = decodeURIComponent(memberOne[1]);
+    const memberId = decodeURIComponent(memberOne[2]);
+    const actor = await requireOwner(req, "Войдите, чтобы открыть личный офис");
+    if (req.method === "PATCH") {
+      sendJson(res, 200, await updateProfileMember(profileId, memberId, await readJson(req), actor.id));
+      return;
+    }
+    if (req.method === "DELETE") {
+      req.resume();
+      await deleteProfileMember(profileId, memberId, actor.id);
+      sendJson(res, 200, { ok: true });
+      return;
+    }
+    req.resume();
+    sendJson(res, 405, { error: "Метод не поддерживается" });
+    return;
+  }
+  const membersMatch = /^\/api\/profiles\/([^/]+)\/members$/.exec(pathname);
+  if (membersMatch) {
+    if (req.method === "OPTIONS") {
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+    const profileId = decodeURIComponent(membersMatch[1]);
+    const actor = await requireOwner(req, "Войдите, чтобы открыть личный офис");
+    if (req.method === "GET") {
+      req.resume();
+      sendJson(res, 200, await getProfileMembers(profileId, actor.id));
+      return;
+    }
+    if (req.method === "POST") {
+      sendJson(res, 201, await inviteProfileMember(profileId, await readJson(req), actor.id));
+      return;
+    }
+    req.resume();
+    sendJson(res, 405, { error: "Метод не поддерживается" });
+    return;
+  }
   if (pathname === "/api/reviews" || pathname.startsWith("/api/reviews/")) {
     if (req.method === "OPTIONS") {
       res.writeHead(204);
@@ -304,6 +461,27 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
       return;
     }
     await dispatchReviews(req, res, pathname);
+    return;
+  }
+  if (pathname === "/api/register/vat" || pathname === "/api/register") {
+    if (req.method === "OPTIONS") {
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+    if (req.method !== "POST") {
+      req.resume();
+      sendJson(res, 405, { error: "Метод не поддерживается" });
+      return;
+    }
+    if (pathname === "/api/register/vat") {
+      const body = await readJson(req);
+      const nip = typeof body === "object" && body !== null && "nip" in body ? body.nip : "";
+      sendJson(res, 200, await previewVat(typeof nip === "string" ? nip : ""));
+      return;
+    }
+    const owner = await requireOwner(req, "Войдите, чтобы завершить регистрацию");
+    sendJson(res, 201, await registerSignedUpUser(owner, await readJson(req)));
     return;
   }
   if (pathname === "/api/profile" || pathname.startsWith("/api/profile/")) {
@@ -329,7 +507,7 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
     return;
   }
   if (req.method === "GET") {
-    if (route.recognize) {
+    if (route.recognize || route.classify) {
       req.resume();
       sendJson(res, 405, { error: "Метод не поддерживается" });
       return;
@@ -355,6 +533,19 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
   if (upload.fields.rodoAccepted !== "true") {
     throw new CarUploadError("Нужно согласие на хранение данных по RODO", 400);
   }
+  if (route.classify) {
+    if (upload.documents.length === 0) {
+      throw new CarUploadError("Добавьте фотографии", 400);
+    }
+    const screen = await screenUploads(visionPhotos(upload.documents), ADD_CAR_CLASSES);
+    sendJson(res, 200, {
+      kinds: screen.files.map((file) => (file.documentClass === "car_photo" ? "car" : "registration")),
+      classes: screen.files.map((file) => file.documentClass),
+      labels: screen.files.map((file) => file.label),
+      sideMessage: screen.sideMessage,
+    });
+    return;
+  }
   const front = requirePhoto(
     photoOf(upload.files, "registrationFront") ??
       photoOf(upload.files, "registrationCertificate"),
@@ -370,32 +561,74 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
     if (!frontType || !backType) {
       throw new CarUploadError("Нужны фотографии JPEG, PNG или WebP", 400);
     }
+    await assertCarAllowed(owner.id, upload.fields.profileId ?? "", null);
+    await screenUploads(
+      [
+        { bytes: front.bytes, mediaType: frontType },
+        { bytes: back.bytes, mediaType: backType },
+      ],
+      ADD_CAR_CLASSES.filter((item) => item !== "car_photo"),
+    );
+    if (upload.carPhotos.length === 0) {
+      throw new CarUploadError("Нужно хотя бы одно фото автомобиля с номером", 400);
+    }
+    await screenUploads(visionPhotos(upload.carPhotos), CAR_PHOTO_CLASSES);
+    if (upload.otherDocuments.length > 0) {
+      await screenUploads(visionPhotos(upload.otherDocuments), ADD_CAR_CLASSES);
+    }
     const registration = await recognizePolishRegistration(
       { bytes: front.bytes, mediaType: frontType },
       { bytes: back.bytes, mediaType: backType },
     );
+    const extras = await recognizeExtraDocuments(visionPhotos(upload.otherDocuments));
+    assertSameVehicle([registration, ...extras]);
+    await assertCarAllowed(owner.id, upload.fields.profileId ?? "", registration.ownerName);
+    await assertCarPhotoPlates(registration.registrationNumber, visionPhotos(upload.carPhotos));
     sendJson(res, 200, registration);
     return;
   }
   if (upload.fields.confirmed !== "true") {
     throw new CarUploadError("Сначала проверьте и подтвердите данные техпаспорта", 400);
   }
-  const passport = requirePhoto(
-    photoOf(upload.files, "ownerPassport"),
-    "Нужны фото техпаспорта и паспорта владельца",
-  );
   if (upload.carPhotos.length === 0) {
     throw new CarUploadError("Добавьте хотя бы одно фото автомобиля", 400);
   }
+  const registration = confirmedFromFields(upload.fields);
+  const frontType = photoMediaType(front.bytes);
+  const backType = photoMediaType(back.bytes);
+  if (!frontType || !backType) {
+    throw new CarUploadError("Нужны фотографии JPEG, PNG или WebP", 400);
+  }
+  await screenUploads(
+    [
+      { bytes: front.bytes, mediaType: frontType },
+      { bytes: back.bytes, mediaType: backType },
+    ],
+    ADD_CAR_CLASSES.filter((item) => item !== "car_photo"),
+  );
+  await screenUploads(visionPhotos(upload.carPhotos), CAR_PHOTO_CLASSES);
+  if (upload.otherDocuments.length > 0) {
+    await screenUploads(visionPhotos(upload.otherDocuments), ADD_CAR_CLASSES);
+  }
+  const extras = await recognizeExtraDocuments(visionPhotos(upload.otherDocuments));
+  assertSameVehicle([
+    { vin: registration.vin, registrationNumber: registration.registrationNumber ?? "" },
+    ...extras,
+  ]);
+  const passportPhotoUrl = await assertCarAllowed(owner.id, upload.fields.profileId ?? "", registration.ownerName);
+  await assertCarPhotoPlates(
+    registration.registrationNumber ?? "",
+    visionPhotos(upload.carPhotos),
+  );
   const car = await createCarFromUpload(
     owner,
     {
       registrationFront: front,
       registrationBack: back,
-      ownerPassport: passport,
+      passportPhotoUrl,
       carPhotos: upload.carPhotos,
       rodoAccepted: true,
-      registration: confirmedFromFields(upload.fields),
+      registration,
     },
     accessToken,
   );
@@ -412,7 +645,11 @@ export function startCarsApi() {
         error instanceof CarUploadError ||
         error instanceof RegistrationError ||
         error instanceof ProfileError ||
-        error instanceof ReviewError
+        error instanceof VerificationError ||
+        error instanceof ReviewError ||
+        error instanceof WorkspaceError ||
+        error instanceof MembersError ||
+        error instanceof RegisterError
       ) {
         sendJson(res, error.status, { error: error.message });
         return;
