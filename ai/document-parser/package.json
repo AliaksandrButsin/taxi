@@ -1,6 +1,10 @@
 {
   "name": "document-parser",
   "private": true,
-  "description": "Stub: tech passport and owner passport photos in, structured car and owner data out.",
-  "main": "src/parse.ts"
+  "type": "module",
+  "description": "Identity-document scan plus a stub for tech-passport photos.",
+  "main": "src/parse.ts",
+  "scripts": {
+    "test": "node --experimental-strip-types --test src/scan.test.ts"
+  }
 }

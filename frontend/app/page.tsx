@@ -1,4 +1,5 @@
 import Link from "next/link";
+import VerificationBlock from "@/components/VerificationBlock";
 
 const roles = [
   {
@@ -71,6 +72,7 @@ export default function HomePage() {
           ))}
         </ol>
       </section>
+      <VerificationBlock />
     </main>
   );
 }
