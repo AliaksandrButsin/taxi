@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { supabase } from "@/lib/supabase";
+import { supabase, supabaseConfigured } from "@/lib/supabase";
 
 export default function AuthNav() {
   const [ready, setReady] = useState(false);
@@ -10,6 +10,11 @@ export default function AuthNav() {
 
   useEffect(() => {
     let ignore = false;
+    if (!supabaseConfigured) {
+      setSignedIn(false);
+      setReady(true);
+      return;
+    }
     supabase.auth.getSession().then(({ data }) => {
       if (!ignore) {
         setSignedIn(Boolean(data.session));

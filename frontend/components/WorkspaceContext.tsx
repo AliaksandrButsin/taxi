@@ -1,7 +1,7 @@
 "use client";
 
 import { createContext, useContext, useEffect, useMemo, useState } from "react";
-import { supabase } from "@/lib/supabase";
+import { supabase, supabaseConfigured } from "@/lib/supabase";
 import { AuthRequired, fetchWorkspaces, type Workspace } from "@/lib/workspaces";
 
 type WorkspaceStatus = "loading" | "ready" | "error" | "anonymous";
@@ -73,6 +73,12 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         setError(reason instanceof Error ? reason.message : "Не удалось загрузить профили");
         setStatus("error");
       }
+    }
+    if (!supabaseConfigured) {
+      void load(null);
+      return () => {
+        ignore = true;
+      };
     }
     void supabase.auth.getSession().then(({ data }) => load(data.session?.access_token ?? null));
     const { data } = supabase.auth.onAuthStateChange((_event, session) => {
