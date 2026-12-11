@@ -31,3 +31,52 @@ export function getSupabase(): Promise<SupabaseClient | null> {
   }
   return pending;
 }
+
+export function rememberSupabase(client: SupabaseClient): void {
+  pending = Promise.resolve(client);
+}
+
+export async function signInExistingAccount(
+  email: string,
+  password: string,
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  let response: Response;
+  try {
+    response = await fetch("/api/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email, password }),
+      cache: "no-store",
+    });
+  } catch {
+    return { ok: false, error: "Не удалось связаться с сервисом входа." };
+  }
+  const payload = (await response.json().catch(() => null)) as {
+    error?: unknown;
+    url?: unknown;
+    anonKey?: unknown;
+    accessToken?: unknown;
+    refreshToken?: unknown;
+  } | null;
+  if (
+    !response.ok ||
+    !payload ||
+    typeof payload.url !== "string" ||
+    typeof payload.anonKey !== "string" ||
+    typeof payload.accessToken !== "string" ||
+    typeof payload.refreshToken !== "string"
+  ) {
+    const error = payload && typeof payload.error === "string" ? payload.error : "Не удалось войти.";
+    return { ok: false, error };
+  }
+  const client = createClient(payload.url, payload.anonKey);
+  const { error } = await client.auth.setSession({
+    access_token: payload.accessToken,
+    refresh_token: payload.refreshToken,
+  });
+  if (error) {
+    return { ok: false, error: "Не удалось сохранить вход." };
+  }
+  rememberSupabase(client);
+  return { ok: true };
+}
