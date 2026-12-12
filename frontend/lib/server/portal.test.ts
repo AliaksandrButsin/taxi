@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { carsApiUrl } from "../api-base";
 import { readOwnedImage } from "./images";
-import { PortalError, addSourcePhotos, createOwnedCar, listCatalogCarsFromDb, previewVat } from "./portal";
+import { pgOptions } from "./db";
+import { PortalError, addSourcePhotos, createOwnedCar, listCatalogCarsFromDb, previewVat, readProfile } from "./portal";
 import { classifyPhotos } from "./xai";
 
 test("published pages call the same host", () => {
@@ -61,6 +62,20 @@ test("photo recognition stays off until XAI_API_KEY is set", async () => {
       return true;
     },
   );
+});
+
+test("the cabinet opens for a signed-in account", async () => {
+  const viewer = { id: "44444444-4444-4444-8444-444444444444", email: "cabinet@example.com" };
+  const profile = await readProfile(viewer);
+  assert.equal(profile.id, viewer.id);
+  assert.equal(profile.email, viewer.email);
+  assert.ok(Array.isArray(profile.cars));
+});
+
+test("a remote database link stays encrypted when the pooler certificate is untrusted", () => {
+  const options = pgOptions("postgresql://app:secret@db.example.supabase.co:5432/postgres?sslmode=require");
+  assert.equal(options.ssl?.rejectUnauthorized, false);
+  assert.equal(options.connectionString.includes("sslmode=require"), true);
 });
 
 test("a bad NIP does not call the whitelist", async () => {

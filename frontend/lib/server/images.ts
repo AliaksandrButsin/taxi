@@ -89,11 +89,19 @@ export async function saveCarImage(
 }
 
 export async function listCarImages(carId: string): Promise<StoredImage[]> {
-  return sql<StoredImage>(
-    `select id, "carId" as "carId", kind, label, "contentType" as "contentType"
-     from "CarImage" where "carId" = $1 order by "createdAt" asc`,
-    [carId],
-  );
+  try {
+    return await sql<StoredImage>(
+      `select id, "carId" as "carId", kind, label, "contentType" as "contentType"
+       from "CarImage" where "carId" = $1 order by "createdAt" asc`,
+      [carId],
+    );
+  } catch (error) {
+    const code = error && typeof error === "object" && "code" in error ? String(error.code) : "";
+    if (code === "42P01") {
+      return [];
+    }
+    throw error;
+  }
 }
 
 export async function deleteOwnedImage(ownerId: string, carId: string, imageId: string): Promise<void> {

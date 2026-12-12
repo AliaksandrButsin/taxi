@@ -413,12 +413,51 @@ export async function listWorkspaces(viewer: Viewer) {
   return { userId: user.id, workspaces };
 }
 
+function emptyProfile(viewer: Viewer) {
+  const email = viewer.email ?? "";
+  const name = email.split("@")[0] || "";
+  return {
+    id: viewer.id,
+    email,
+    kind: "individual" as const,
+    fullName: name,
+    firstName: name,
+    lastName: "",
+    pesel: "",
+    birthDate: "",
+    sex: "",
+    peselInfo: null,
+    nip: "",
+    companyName: "",
+    vat: null,
+    cars: [],
+  };
+}
+
+function errorCode(error: unknown): string {
+  return error && typeof error === "object" && "code" in error ? String(error.code) : "error";
+}
+
 export async function readProfile(viewer: Viewer) {
-  const { user } = await ensureAccount(viewer);
-  const cars = await sql<CarRow>(
-    `select ${CAR_SELECT} from "Car" c where c."ownerId" = $1 order by c."createdAt" desc`,
-    [viewer.id],
-  );
+  let user;
+  try {
+    user = (await ensureAccount(viewer)).user;
+  } catch (error) {
+    if (error instanceof PortalError) {
+      throw error;
+    }
+    console.error(`profile: skipped (${errorCode(error)})`);
+    return emptyProfile(viewer);
+  }
+  let cars: CarRow[] = [];
+  try {
+    cars = await sql<CarRow>(
+      `select ${CAR_SELECT} from "Car" c where c."ownerId" = $1 order by c."createdAt" desc`,
+      [viewer.id],
+    );
+  } catch (error) {
+    console.error(`profile cars: skipped (${errorCode(error)})`);
+  }
   const person = names(user.fullName ?? "");
   const decoded = user.pesel ? decodePesel(user.pesel) : null;
   return {
@@ -445,7 +484,11 @@ export async function readProfile(viewer: Viewer) {
         }
       : null,
     cars: await Promise.all(
-      cars.map(async (car) => ownerCar(car, await reviewsFor(car.id), await listCarImages(car.id))),
+      cars.map(async (car) => {
+        const reviews = await reviewsFor(car.id).catch(() => []);
+        const images = await listCarImages(car.id).catch(() => []);
+        return ownerCar(car, reviews, images);
+      }),
     ),
   };
 }
