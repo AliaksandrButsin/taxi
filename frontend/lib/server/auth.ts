@@ -1,5 +1,5 @@
 import { isJwt } from "@/lib/auth-session";
-import { supabasePublicConfig } from "@/lib/supabase-public";
+import { supabaseServerConfig } from "@/lib/server/supabase-env";
 
 export type Viewer = { id: string; email: string | null };
 
@@ -10,7 +10,7 @@ export async function viewerFrom(request: Request): Promise<Viewer | null> {
   if (!isJwt(token)) {
     return null;
   }
-  const config = supabasePublicConfig();
+  const config = supabaseServerConfig();
   if (!config) {
     return null;
   }

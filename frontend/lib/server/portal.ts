@@ -910,8 +910,31 @@ export async function updateOwnedCar(viewer: Viewer, carId: string, body: Record
   return readProfile(viewer);
 }
 
+async function assertCanManageMembers(viewer: Viewer, profileId: string) {
+  const owned = await sql<ProfileRow>(
+    `select ${PROFILE_SELECT} from "Profile" where id = $1 and "ownerUserId" = $2`,
+    [profileId, viewer.id],
+  );
+  if (owned[0]) {
+    return;
+  }
+  const members = await sql<{ permissions: unknown }>(
+    `select permissions from "ProfileMember" where "profileId" = $1 and "userId" = $2`,
+    [profileId, viewer.id],
+  );
+  if (!permissionList(members[0]?.permissions).includes("members.manage")) {
+    throw new PortalError("Недостаточно прав для управления командой", 403);
+  }
+}
+
+function knownPermissions(value: unknown, role: string): string[] {
+  const allowed = new Set<string>(OWNER_PERMISSIONS);
+  const picked = Array.isArray(value) ? value.filter((item): item is string => typeof item === "string" && allowed.has(item)) : [];
+  return picked.length > 0 ? picked : [...(ROLE_DEFAULTS[role] ?? ["profile.read"])];
+}
+
 export async function inviteMember(viewer: Viewer, profileId: string, body: Record<string, unknown>) {
-  await assertProfile(viewer, profileId);
+  await assertCanManageMembers(viewer, profileId);
   const email = text(body.email).toLowerCase();
   const role = text(body.memberRole);
   if (!email.includes("@")) {
@@ -946,14 +969,12 @@ export async function inviteMember(viewer: Viewer, profileId: string, body: Reco
 }
 
 export async function changeMember(viewer: Viewer, profileId: string, memberId: string, body: Record<string, unknown>) {
-  await listMembers(viewer, profileId);
+  await assertCanManageMembers(viewer, profileId);
   const role = text(body.memberRole);
   if (role !== "DISPATCHER" && role !== "ACCOUNTANT" && role !== "MECHANIC") {
     throw new PortalError("Выберите роль сотрудника", 400);
   }
-  const permissions = Array.isArray(body.permissions)
-    ? body.permissions.filter((item) => typeof item === "string")
-    : [...(ROLE_DEFAULTS[role] ?? [])];
+  const permissions = knownPermissions(body.permissions, role);
   const rows = await sql<{ id: string }>(
     `update "ProfileMember" set "memberRole" = $3, permissions = $4
      where id = $1 and "profileId" = $2 and "memberRole" <> 'OWNER' returning id`,
@@ -966,7 +987,7 @@ export async function changeMember(viewer: Viewer, profileId: string, memberId: 
 }
 
 export async function removeMember(viewer: Viewer, profileId: string, memberId: string) {
-  await listMembers(viewer, profileId);
+  await assertCanManageMembers(viewer, profileId);
   const rows = await sql<{ id: string }>(
     `delete from "ProfileMember" where id = $1 and "profileId" = $2 and "memberRole" <> 'OWNER' returning id`,
     [memberId, profileId],

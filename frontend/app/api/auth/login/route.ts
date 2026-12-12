@@ -13,7 +13,19 @@ export async function POST(request: Request) {
   }
   try {
     const session = clientSession(await passwordGrant(email, password));
-    return NextResponse.json({ session }, { headers: { "Cache-Control": "no-store" } });
+    return NextResponse.json(
+      {
+        session: {
+          access_token: session.access_token,
+          refresh_token: session.refresh_token,
+          expires_in: session.expires_in,
+          expires_at: session.expires_at,
+          token_type: session.token_type,
+          user: { id: session.user.id, email: session.user.email },
+        },
+      },
+      { headers: { "Cache-Control": "no-store" } },
+    );
   } catch (error) {
     if (error instanceof PortalError) {
       return NextResponse.json({ error: error.message }, { status: error.status });
