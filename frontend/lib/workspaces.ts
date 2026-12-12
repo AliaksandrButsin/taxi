@@ -1,3 +1,5 @@
+import { carsApiUrl } from "@/lib/api-base";
+
 /** Switcher row. Same fields as getWorkspaceViews on the backend. */
 
 export type ProfileType = "INDIVIDUAL" | "LEGAL_ENTITY";
@@ -32,8 +34,6 @@ export type Workspace = {
   availableRoles: readonly RoleCode[];
   permissions: readonly string[];
 };
-
-const API_BASE = process.env.NEXT_PUBLIC_CARS_API_BASE ?? "http://127.0.0.1:4000";
 
 const PROFILE_TYPES: readonly ProfileType[] = ["INDIVIDUAL", "LEGAL_ENTITY"];
 const MEMBER_ROLES: readonly MemberRole[] = ["OWNER", "DISPATCHER", "ACCOUNTANT", "MECHANIC"];
@@ -95,7 +95,7 @@ export class AuthRequired extends Error {
 
 /** Loads workspaces for the signed-in user. The token is the Supabase session. */
 export async function fetchWorkspaces(accessToken: string): Promise<WorkspaceSession> {
-  const response = await fetch(`${API_BASE}/api/workspaces`, {
+  const response = await fetch(carsApiUrl("/api/workspaces"), {
     cache: "no-store",
     headers: { Authorization: `Bearer ${accessToken}` },
   });

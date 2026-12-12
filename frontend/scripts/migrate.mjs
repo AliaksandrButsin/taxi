@@ -1,0 +1,46 @@
+import { readdir, readFile } from "node:fs/promises";
+import pg from "pg";
+
+// Session pooler (port 5432). The transaction pooler cannot hold a migration lock.
+const url = process.env.DIRECT_URL?.trim() ?? "";
+const files = (await readdir("db/migrations").catch(() => []))
+  .filter((file) => file.endsWith(".sql"))
+  .sort();
+if (url === "" || files.length === 0) {
+  console.log("migrate: DIRECT_URL is not set; skipping");
+  process.exit(0);
+}
+const client = new pg.Client({
+  connectionString: url,
+  ssl: /supabase\.(com|co)/i.test(url) ? { rejectUnauthorized: false } : undefined,
+});
+try {
+  await client.connect();
+  await client.query("set lock_timeout = '60s'");
+  await client.query("select pg_advisory_lock(7272741)");
+  await client.query(
+    "create table if not exists schema_migrations (name text primary key, applied_at timestamptz not null default now())",
+  );
+  const done = new Set((await client.query("select name from schema_migrations")).rows.map((row) => row.name));
+  for (const file of files.filter((item) => !done.has(item))) {
+    await client.query("begin");
+    try {
+      await client.query(await readFile(`db/migrations/${file}`, "utf8"));
+      await client.query("insert into schema_migrations (name) values ($1)", [file]);
+      await client.query("commit");
+      console.log(`migrate: applied ${file}`);
+    } catch (error) {
+      await client.query("rollback");
+      const code = error && typeof error === "object" && "code" in error ? String(error.code) : "error";
+      console.error(`migrate: failed on ${file} (${code})`);
+      process.exitCode = 1;
+      break;
+    }
+  }
+} catch (error) {
+  const code = error && typeof error === "object" && "code" in error ? String(error.code) : "error";
+  console.error(`migrate: failed (${code})`);
+  process.exitCode = 1;
+} finally {
+  await client.end().catch(() => undefined);
+}

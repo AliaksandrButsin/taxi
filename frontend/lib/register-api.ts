@@ -1,4 +1,4 @@
-const API_BASE = (process.env.NEXT_PUBLIC_CARS_API_BASE ?? "http://127.0.0.1:4000").replace(/\/$/, "");
+import { carsApiUrl } from "@/lib/api-base";
 
 export const PENDING_REGISTRATION_KEY = "taxi-pending-registration";
 
@@ -49,7 +49,7 @@ async function read(response: Response, fallback: string): Promise<unknown> {
 export async function previewCompany(nip: string): Promise<CompanyPreview> {
   let response: Response;
   try {
-    response = await fetch(`${API_BASE}/api/register/vat`, {
+    response = await fetch(carsApiUrl("/api/register/vat"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ nip }),
@@ -67,7 +67,7 @@ export async function previewCompany(nip: string): Promise<CompanyPreview> {
 export async function completeRegistration(token: string, draft: RegistrationDraft): Promise<RegistrationResult> {
   let response: Response;
   try {
-    response = await fetch(`${API_BASE}/api/register`, {
+    response = await fetch(carsApiUrl("/api/register"), {
       method: "POST",
       headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
       body: JSON.stringify(draft),

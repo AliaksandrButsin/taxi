@@ -1,3 +1,5 @@
+import { carsApiUrl } from "@/lib/api-base";
+
 export type TeamRole = "OWNER" | "DISPATCHER" | "ACCOUNTANT" | "MECHANIC";
 
 export type InviteRole = Exclude<TeamRole, "OWNER">;
@@ -41,14 +43,12 @@ export const ROLE_DEFAULTS: Record<InviteRole, readonly TeamPermission[]> = {
   MECHANIC: ["profile.read", "cars.view", "cars.manage"],
 };
 
-const API_BASE = process.env.NEXT_PUBLIC_CARS_API_BASE ?? "http://127.0.0.1:4000";
-
 const ROLES: readonly TeamRole[] = ["OWNER", "DISPATCHER", "ACCOUNTANT", "MECHANIC"];
 
 function membersUrl(profileId: string, memberId?: string): string {
   return memberId
-    ? `${API_BASE}/api/profiles/${encodeURIComponent(profileId)}/members/${encodeURIComponent(memberId)}`
-    : `${API_BASE}/api/profiles/${encodeURIComponent(profileId)}/members`;
+    ? carsApiUrl(`/api/profiles/${encodeURIComponent(profileId)}/members/${encodeURIComponent(memberId)}`)
+    : carsApiUrl(`/api/profiles/${encodeURIComponent(profileId)}/members`);
 }
 
 function isMember(value: unknown): value is TeamMember {
