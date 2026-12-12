@@ -43,9 +43,8 @@ async function runMigrations(): Promise<void> {
     return;
   }
   const client = new pg.Client({
-    connectionString: url,
+    ...pgOptions(url),
     connectionTimeoutMillis: 10_000,
-    ssl: /supabase\.(com|co)/i.test(url) ? { rejectUnauthorized: true } : undefined,
   });
   try {
     await client.connect();
@@ -79,11 +78,22 @@ function errorCode(error: unknown): string {
   return error && typeof error === "object" && "code" in error ? String(error.code) : "error";
 }
 
+export function pgOptions(connectionString: string): { connectionString: string; ssl?: { rejectUnauthorized: true } } {
+  const remote = !/@(localhost|127\.0\.0\.1)(:|\/|$)/i.test(connectionString);
+  const stripped = connectionString
+    .replace(/([?&])sslmode=[^&]*/gi, "$1")
+    .replace(/[?&]$/, "")
+    .replace(/\?&/g, "?");
+  return {
+    connectionString: stripped,
+    ssl: remote ? { rejectUnauthorized: true } : undefined,
+  };
+}
+
 function poolConfig(connectionString: string): pg.PoolConfig {
   return {
-    connectionString,
+    ...pgOptions(connectionString),
     max: 3,
-    ssl: /supabase\.(com|co)/i.test(connectionString) ? { rejectUnauthorized: true } : undefined,
   };
 }
 

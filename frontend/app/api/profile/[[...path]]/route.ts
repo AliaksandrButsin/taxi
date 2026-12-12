@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { portalJson, requireViewer } from "@/lib/server/http";
+import { rateLimit } from "@/lib/server/limit";
 import {
   PortalError,
   addSourcePhotos,
@@ -53,6 +54,7 @@ async function handle(request: Request, path: string[]) {
     (path[2] === "catalog-photos" || path[2] === "minimal-photos" || path[2] === "studio-photos")
   ) {
     const kind = path[2] === "catalog-photos" ? "catalog" : path[2] === "minimal-photos" ? "minimal" : "studio";
+    rateLimit(`photos:${viewer.id}`, 8, 10 * 60 * 1000);
     return NextResponse.json(await processCarPhotos(viewer, path[1], kind));
   }
   if (path[0] === "cars") {

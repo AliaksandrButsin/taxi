@@ -117,7 +117,8 @@ export async function readOwnedImage(
     `select i."contentType" as "contentType", i.bytes
      from "CarImage" i
      join "Car" c on c.id = i."carId"
-     where i.id = $1 and c."ownerId" = $2`,
+     where i.id = $1 and c."ownerId" = $2
+       and i.kind not in ('registration-front', 'registration-back')`,
     [id, ownerId],
   );
   const row = rows[0];
