@@ -49,16 +49,13 @@ test("a cabinet photo is stored for the car", async () => {
   assert.equal(listed?.coverUrl ?? null, null);
 });
 
-test("photo recognition stays off until XAI_API_KEY is set", async () => {
-  if (process.env.XAI_API_KEY) {
-    return;
-  }
+test("photos and documents are not sent out", async () => {
   await assert.rejects(
     classifyPhotos([{ bytes: new Uint8Array([0xff, 0xd8, 0xff]), mediaType: "image/jpeg" }]),
     (error: unknown) => {
       assert.ok(error instanceof PortalError);
       assert.equal(error.status, 503);
-      assert.equal(error.message.includes("XAI_API_KEY"), true);
+      assert.equal(error.message, "Отправка документов и фото отключена.");
       return true;
     },
   );
