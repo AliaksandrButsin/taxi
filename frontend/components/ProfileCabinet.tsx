@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { FormEvent, useEffect, useState } from "react";
 import CarQr from "@/components/CarQr";
 import PhotoGallery from "@/components/PhotoGallery";
+import { PrivatePhoto } from "@/components/PrivatePhoto";
 import { Button } from "@/components/ui/Button";
 import { ownersDiffer, VEHICLE_USES, type VehicleUse } from "@/lib/registration";
 import {
@@ -517,8 +518,7 @@ export default function ProfileCabinet() {
                           <ul className="mt-3 grid grid-cols-2 gap-3 md:grid-cols-3">
                             {car.sourcePhotos.map((photo, index) => (
                               <li key={photo.id} className="rounded-card border border-line p-3 text-sm">
-                                {/* eslint-disable-next-line @next/next/no-img-element */}
-                                <img
+                                <PrivatePhoto
                                   src={photo.url}
                                   alt={`Фото ${index + 1}`}
                                   className="h-28 w-full rounded-xl object-cover"

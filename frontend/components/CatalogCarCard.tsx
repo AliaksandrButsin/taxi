@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { PrivatePhoto } from "@/components/PrivatePhoto";
 import { buttonClass } from "@/components/ui/Button";
 import type { CatalogCar } from "@/lib/cars";
 
@@ -23,7 +24,7 @@ export function CatalogCarCard({
       }`}
     >
       <div className={`relative aspect-[16/10] ${compared ? "bg-subtle" : "bg-subtle"}`}>
-        <img
+        <PrivatePhoto
           src={car.coverUrl ?? PLACEHOLDER}
           alt={car.coverUrl ? name : ""}
           className={`h-full w-full ${car.coverUrl ? "object-cover" : "object-contain p-6"}`}

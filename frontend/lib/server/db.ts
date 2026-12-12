@@ -35,7 +35,7 @@ function poolConfig(connectionString: string): pg.PoolConfig {
   return {
     connectionString,
     max: 3,
-    ssl: /supabase\.(com|co)/i.test(connectionString) ? { rejectUnauthorized: false } : undefined,
+    ssl: /supabase\.(com|co)/i.test(connectionString) ? { rejectUnauthorized: true } : undefined,
   };
 }
 

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { PrivatePhoto } from "@/components/PrivatePhoto";
 
 export type GalleryShot = {
   src: string;
@@ -55,8 +56,7 @@ export default function PhotoGallery({ photos }: { photos: GalleryShot[] }) {
               onClick={() => setIndex(photoIndex)}
               className="w-full overflow-hidden rounded-card border border-line bg-surface text-left"
             >
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={photo.src} alt={photo.alt} className="h-36 w-full object-cover" />
+              <PrivatePhoto src={photo.src} alt={photo.alt} className="h-36 w-full object-cover" />
               <span className="block px-3 py-2 text-sm text-muted">{photo.alt}</span>
             </button>
           </li>
@@ -71,8 +71,7 @@ export default function PhotoGallery({ photos }: { photos: GalleryShot[] }) {
           onClick={() => setIndex(null)}
         >
           <div className="relative max-h-[90vh] max-w-5xl" onClick={(event) => event.stopPropagation()}>
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={open.src} alt={open.alt} className="max-h-[80vh] max-w-full rounded-xl object-contain" />
+            <PrivatePhoto src={open.src} alt={open.alt} className="max-h-[80vh] max-w-full rounded-xl object-contain" />
             <p className="mt-3 text-center text-sm text-white">
               {open.alt} · {index + 1} / {photos.length}
             </p>

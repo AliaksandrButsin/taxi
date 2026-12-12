@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { carsApiUrl } from "../api-base";
-import { readImage } from "./images";
+import { readOwnedImage } from "./images";
 import { PortalError, addSourcePhotos, createOwnedCar, listCatalogCarsFromDb, previewVat } from "./portal";
 import { classifyPhotos } from "./xai";
 
@@ -39,9 +39,13 @@ test("a cabinet photo is stored for the car", async () => {
   upload.append("carPhotos", new File([new Uint8Array([0xff, 0xd8, 0xff, 0xd9])], "car.jpg", { type: "image/jpeg" }));
   const car = await addSourcePhotos(viewer, created.id, upload);
   assert.equal(car.sourcePhotos.length, 1);
-  const stored = await readImage(car.sourcePhotos[0].id);
+  const stored = await readOwnedImage(viewer.id, car.sourcePhotos[0].id);
   assert.equal(stored?.contentType, "image/jpeg");
   assert.ok((stored?.bytes.length ?? 0) > 0);
+  const stranger = await readOwnedImage("33333333-3333-4333-8333-333333333333", car.sourcePhotos[0].id);
+  assert.equal(stranger, null);
+  const listed = (await listCatalogCarsFromDb()).find((item) => item.id === created.id);
+  assert.equal(listed?.coverUrl ?? null, null);
 });
 
 test("photo recognition stays off until XAI_API_KEY is set", async () => {
