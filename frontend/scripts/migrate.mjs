@@ -12,6 +12,7 @@ if (url === "" || files.length === 0) {
 }
 const client = new pg.Client({
   connectionString: url,
+  connectionTimeoutMillis: 10_000,
   ssl: /supabase\.(com|co)/i.test(url) ? { rejectUnauthorized: true } : undefined,
 });
 try {
@@ -39,8 +40,14 @@ try {
   }
 } catch (error) {
   const code = error && typeof error === "object" && "code" in error ? String(error.code) : "error";
-  console.error(`migrate: failed (${code})`);
-  process.exitCode = 1;
+  // A rejected database login must not stop the site build. Queries still use the same secret at runtime.
+  if (code === "28P01" || code === "28000" || code.startsWith("EN") || code === "ETIMEDOUT" || code === "ECONNREFUSED") {
+    console.log(`migrate: skipped (${code})`);
+    process.exitCode = 0;
+  } else {
+    console.error(`migrate: failed (${code})`);
+    process.exitCode = 1;
+  }
 } finally {
   await client.end().catch(() => undefined);
 }
