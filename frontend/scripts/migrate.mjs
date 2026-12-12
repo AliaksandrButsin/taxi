@@ -12,7 +12,7 @@ if (url === "" || files.length === 0) {
 }
 const client = new pg.Client({
   connectionString: url,
-  ssl: /supabase\.(com|co)/i.test(url) ? { rejectUnauthorized: false } : undefined,
+  ssl: /supabase\.(com|co)/i.test(url) ? { rejectUnauthorized: true } : undefined,
 });
 try {
   await client.connect();

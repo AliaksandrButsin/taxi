@@ -109,10 +109,16 @@ export async function deleteOwnedImage(ownerId: string, carId: string, imageId: 
   }
 }
 
-export async function readImage(id: string): Promise<{ contentType: string; bytes: Uint8Array } | null> {
+export async function readOwnedImage(
+  ownerId: string,
+  id: string,
+): Promise<{ contentType: string; bytes: Uint8Array } | null> {
   const rows = await sql<{ contentType: string; bytes: Uint8Array | Buffer | string }>(
-    `select "contentType" as "contentType", bytes from "CarImage" where id = $1`,
-    [id],
+    `select i."contentType" as "contentType", i.bytes
+     from "CarImage" i
+     join "Car" c on c.id = i."carId"
+     where i.id = $1 and c."ownerId" = $2`,
+    [id, ownerId],
   );
   const row = rows[0];
   if (!row) {
@@ -121,8 +127,8 @@ export async function readImage(id: string): Promise<{ contentType: string; byte
   return { contentType: row.contentType, bytes: asBytes(row.bytes) };
 }
 
-export async function imageBytes(id: string): Promise<Uint8Array | null> {
-  const image = await readImage(id);
+export async function imageBytes(ownerId: string, id: string): Promise<Uint8Array | null> {
+  const image = await readOwnedImage(ownerId, id);
   return image?.bytes ?? null;
 }
 

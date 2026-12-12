@@ -264,6 +264,13 @@ function ownerCar(
   };
 }
 
+function publicPhoto(url: string | null): string | null {
+  if (!url || url.startsWith("/api/photos/")) {
+    return null;
+  }
+  return url;
+}
+
 function catalogRow(row: CarRow, reviewCount: number) {
   return {
     id: row.id,
@@ -280,7 +287,7 @@ function catalogRow(row: CarRow, reviewCount: number) {
     reviewCount,
     vehicleUse: row.vehicleUse,
     vehicleType: row.vehicleType,
-    coverUrl: row.coverUrl,
+    coverUrl: publicPhoto(row.coverUrl),
   };
 }
 
@@ -616,7 +623,7 @@ export async function catalogCar(id: string) {
   const reviews = await reviewsFor(id);
   return {
     ...catalogRow(row, reviews.length),
-    photos: row.coverUrl ? [{ angle: "спереди", url: row.coverUrl }] : [],
+    photos: publicPhoto(row.coverUrl) ? [{ angle: "спереди", url: publicPhoto(row.coverUrl) as string }] : [],
     reviews: reviews.map((review) => ({
       id: review.id,
       carId: review.carId,
@@ -750,7 +757,7 @@ export async function processCarPhotos(viewer: Viewer, carId: string, kind: "cat
   if (!source) {
     throw new PortalError("Добавьте хотя бы одно фото автомобиля", 400);
   }
-  const bytes = await imageBytes(source.id);
+  const bytes = await imageBytes(viewer.id, source.id);
   const mediaType = mediaTypeOf(bytes ?? new Uint8Array());
   if (!bytes || !mediaType) {
     throw new PortalError("Фото не найдено", 404);
