@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { carsApiUrl } from "../api-base";
-import { PortalError, createOwnedCar, listCatalogCarsFromDb, previewVat } from "./portal";
+import { readImage } from "./images";
+import { PortalError, addSourcePhotos, createOwnedCar, listCatalogCarsFromDb, previewVat } from "./portal";
+import { classifyPhotos } from "./xai";
 
 test("published pages call the same host", () => {
   assert.equal(carsApiUrl("/api/cars"), "/api/cars");
@@ -22,6 +24,39 @@ test("a saved car is listed by the catalog API data", async () => {
   const cars = await listCatalogCarsFromDb();
   assert.equal(created.make, "Toyota");
   assert.equal(cars.some((car) => car.id === created.id && car.registrationNumber === "WX 10001"), true);
+});
+
+test("a cabinet photo is stored for the car", async () => {
+  const viewer = { id: "22222222-2222-4222-8222-222222222222", email: "photos@example.com" };
+  const form = new FormData();
+  form.set("rodoAccepted", "true");
+  form.set("make", "Skoda");
+  form.set("model", "Fabia");
+  form.set("year", "2018");
+  form.set("registrationNumber", "WX 10002");
+  const created = await createOwnedCar(viewer, form);
+  const upload = new FormData();
+  upload.append("carPhotos", new File([new Uint8Array([0xff, 0xd8, 0xff, 0xd9])], "car.jpg", { type: "image/jpeg" }));
+  const car = await addSourcePhotos(viewer, created.id, upload);
+  assert.equal(car.sourcePhotos.length, 1);
+  const stored = await readImage(car.sourcePhotos[0].id);
+  assert.equal(stored?.contentType, "image/jpeg");
+  assert.ok((stored?.bytes.length ?? 0) > 0);
+});
+
+test("photo recognition stays off until XAI_API_KEY is set", async () => {
+  if (process.env.XAI_API_KEY) {
+    return;
+  }
+  await assert.rejects(
+    classifyPhotos([{ bytes: new Uint8Array([0xff, 0xd8, 0xff]), mediaType: "image/jpeg" }]),
+    (error: unknown) => {
+      assert.ok(error instanceof PortalError);
+      assert.equal(error.status, 503);
+      assert.equal(error.message.includes("XAI_API_KEY"), true);
+      return true;
+    },
+  );
 });
 
 test("a bad NIP does not call the whitelist", async () => {
