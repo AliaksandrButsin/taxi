@@ -2,13 +2,15 @@ import { NextResponse } from "next/server";
 import { filesFrom, mediaTypeOf } from "@/lib/server/images";
 import { portalJson, requireViewer } from "@/lib/server/http";
 import { PortalError } from "@/lib/server/errors";
+import { rateLimit } from "@/lib/server/limit";
 import { classifyPhotos } from "@/lib/server/xai";
 
 export const dynamic = "force-dynamic";
 
 export async function POST(request: Request) {
   try {
-    await requireViewer(request);
+    const viewer = await requireViewer(request);
+    rateLimit(`classify:${viewer.id}`, 8, 10 * 60 * 1000);
     const form = await request.formData();
     const files = await filesFrom(form, "documents");
     const photos = files.flatMap((bytes) => {

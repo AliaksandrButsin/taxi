@@ -2,13 +2,15 @@ import { NextResponse } from "next/server";
 import { filesFrom, mediaTypeOf } from "@/lib/server/images";
 import { portalJson, requireViewer } from "@/lib/server/http";
 import { PortalError } from "@/lib/server/errors";
+import { rateLimit } from "@/lib/server/limit";
 import { recognizeRegistration } from "@/lib/server/xai";
 
 export const dynamic = "force-dynamic";
 
 export async function POST(request: Request) {
   try {
-    await requireViewer(request);
+    const viewer = await requireViewer(request);
+    rateLimit(`recognize:${viewer.id}`, 8, 10 * 60 * 1000);
     const form = await request.formData();
     const front = await filesFrom(form, "registrationFront");
     const back = await filesFrom(form, "registrationBack");

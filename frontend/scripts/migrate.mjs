@@ -10,10 +10,15 @@ if (url === "" || files.length === 0) {
   console.log("migrate: DIRECT_URL is not set; skipping");
   process.exit(0);
 }
+const remote = !/@(localhost|127\.0\.0\.1)(:|\/|$)/i.test(url);
+const connectionString = url
+  .replace(/([?&])sslmode=[^&]*/gi, "$1")
+  .replace(/[?&]$/, "")
+  .replace(/\?&/g, "?");
 const client = new pg.Client({
-  connectionString: url,
+  connectionString,
   connectionTimeoutMillis: 10_000,
-  ssl: /supabase\.(com|co)/i.test(url) ? { rejectUnauthorized: true } : undefined,
+  ssl: remote ? { rejectUnauthorized: true } : undefined,
 });
 try {
   await client.connect();

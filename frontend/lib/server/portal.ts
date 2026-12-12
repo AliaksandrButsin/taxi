@@ -274,7 +274,6 @@ function publicPhoto(url: string | null): string | null {
 function catalogRow(row: CarRow, reviewCount: number) {
   return {
     id: row.id,
-    ownerId: row.ownerId,
     make: row.make,
     model: row.model,
     year: row.year,
