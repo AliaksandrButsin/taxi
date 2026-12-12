@@ -1,16 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { decodePesel, normalizeNip } from "@/lib/pesel";
-import { sql } from "@/lib/server/db";
 import type { Viewer } from "@/lib/server/auth";
+import { sql } from "@/lib/server/db";
+import { PortalError } from "@/lib/server/errors";
+import { filesFrom, imageBytes, listCarImages, mediaTypeOf, saveCarImage } from "@/lib/server/images";
+import { editCarPhoto } from "@/lib/server/xai";
 
-export class PortalError extends Error {
-  readonly status: number;
-
-  constructor(message: string, status: number) {
-    super(message);
-    this.status = status;
-  }
-}
+export { PortalError };
 
 const OWNER_PERMISSIONS = [
   "profile.read",
@@ -215,6 +211,7 @@ function photoMap(row: CarRow): Record<(typeof PHOTO_SLOTS)[number], string | nu
 function ownerCar(
   row: CarRow,
   reviews: Array<{ id: string; rating: number; text: string; reviewer: string; createdAt: string }>,
+  images: Array<{ id: string; kind: string; label: string }> = [],
 ) {
   const photos = photoMap(row);
   return {
@@ -245,10 +242,18 @@ function ownerCar(
     promotion: "",
     photos: PHOTO_SLOTS.filter((slot) => Boolean(photos[slot])),
     photoUrls: photos,
-    sourcePhotos: [],
-    catalogPhotos: row.coverUrl ? [{ angle: "спереди", url: row.coverUrl }] : [],
-    minimalPhotos: [],
-    studioPhotos: [],
+    sourcePhotos: images
+      .filter((image) => image.kind === "source")
+      .map((image) => ({ id: image.id, url: `/api/photos/${image.id}` })),
+    catalogPhotos: images
+      .filter((image) => image.kind === "catalog")
+      .map((image) => ({ angle: image.label || "спереди", url: `/api/photos/${image.id}` })),
+    minimalPhotos: images
+      .filter((image) => image.kind === "minimal")
+      .map((image) => ({ id: image.id, url: `/api/photos/${image.id}`, label: image.label || "Минимум" })),
+    studioPhotos: images
+      .filter((image) => image.kind === "studio")
+      .map((image) => ({ id: image.id, url: `/api/photos/${image.id}`, label: image.label || "Студия" })),
     reviews: reviews.map((review) => ({
       id: review.id,
       rating: review.rating,
@@ -434,7 +439,7 @@ export async function readProfile(viewer: Viewer) {
         }
       : null,
     cars: await Promise.all(
-      cars.map(async (car) => ownerCar(car, await reviewsFor(car.id))),
+      cars.map(async (car) => ownerCar(car, await reviewsFor(car.id), await listCarImages(car.id))),
     ),
   };
 }
@@ -666,6 +671,12 @@ export async function createOwnedCar(viewer: Viewer, form: FormData) {
     }
     throw error;
   }
+  let photoWarning: string | undefined;
+  try {
+    await storeUpload(id, form);
+  } catch (error) {
+    photoWarning = error instanceof PortalError ? error.message : "Автомобиль сохранён, но фото не удалось сохранить.";
+  }
   return {
     id,
     ownerId: viewer.id,
@@ -677,8 +688,83 @@ export async function createOwnedCar(viewer: Viewer, form: FormData) {
     registrationCertificatePhoto: "",
     ownerPassportPhoto: "",
     photoFront: null,
-    photoWarning: "Фото сохранены без студийной обработки. Для неё нужен XAI_API_KEY.",
+    ...(photoWarning ? { photoWarning } : {}),
   };
+}
+
+async function storeUpload(carId: string, form: FormData) {
+  const front = await filesFrom(form, "registrationFront");
+  const back = await filesFrom(form, "registrationBack");
+  const cars = await filesFrom(form, "carPhotos");
+  if (front[0]) {
+    await saveCarImage(carId, "registration-front", "Техпаспорт", front[0]);
+  }
+  if (back[0]) {
+    await saveCarImage(carId, "registration-back", "Техпаспорт", back[0]);
+  }
+  for (const photo of cars) {
+    await saveCarImage(carId, "source", "Фото авто", photo);
+  }
+}
+
+async function ownedCar(viewer: Viewer, carId: string) {
+  const profile = await readProfile(viewer);
+  const car = profile.cars.find((item) => item.id === carId);
+  if (!car) {
+    throw new PortalError("Автомобиль не найден", 404);
+  }
+  return car;
+}
+
+export async function addSourcePhotos(viewer: Viewer, carId: string, form: FormData) {
+  await ownedCar(viewer, carId);
+  const photos = await filesFrom(form, "carPhotos");
+  if (photos.length === 0) {
+    throw new PortalError("Добавьте хотя бы одно фото автомобиля", 400);
+  }
+  for (const photo of photos) {
+    await saveCarImage(carId, "source", "Фото авто", photo);
+  }
+  return ownedCar(viewer, carId);
+}
+
+export async function removeSourcePhoto(viewer: Viewer, carId: string, imageId: string) {
+  await ownedCar(viewer, carId);
+  const rows = await sql<{ id: string }>(
+    `delete from "CarImage"
+     where id = $1 and "carId" = $2 and kind = 'source'
+       and "carId" in (select id from "Car" where id = $2 and "ownerId" = $3)
+     returning id`,
+    [imageId, carId, viewer.id],
+  );
+  if (!rows[0]) {
+    throw new PortalError("Фото не найдено", 404);
+  }
+  return ownedCar(viewer, carId);
+}
+
+export async function processCarPhotos(viewer: Viewer, carId: string, kind: "catalog" | "minimal" | "studio") {
+  await ownedCar(viewer, carId);
+  const images = await listCarImages(carId);
+  const source = images.find((image) => image.kind === "source");
+  if (!source) {
+    throw new PortalError("Добавьте хотя бы одно фото автомобиля", 400);
+  }
+  const bytes = await imageBytes(source.id);
+  const mediaType = mediaTypeOf(bytes ?? new Uint8Array());
+  if (!bytes || !mediaType) {
+    throw new PortalError("Фото не найдено", 404);
+  }
+  const prompt =
+    kind === "studio"
+      ? "Поставь этот же автомобиль по центру круглого подиума на светло-серой циклораме. Ракурс, номер, наклейки и повреждения оставь как на фото. Ничего не выдумывай."
+      : kind === "minimal"
+        ? "Слегка выровняй свет и замени фон на светло-серый. Машину, номер, наклейки и повреждения не меняй."
+        : "Собери каталожный вид этого же автомобиля на светлом фоне. Цвет, форму и повреждения сохрани.";
+  const edited = await editCarPhoto({ bytes, mediaType }, prompt);
+  const labels = { catalog: "Каталог", minimal: "Минимум", studio: "Студия" };
+  await saveCarImage(carId, kind, labels[kind], edited.bytes);
+  return ownedCar(viewer, carId);
 }
 
 export async function reviewsByPlate(raw: string) {

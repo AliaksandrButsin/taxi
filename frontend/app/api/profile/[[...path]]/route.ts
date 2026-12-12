@@ -1,6 +1,15 @@
 import { NextResponse } from "next/server";
 import { portalJson, requireViewer } from "@/lib/server/http";
-import { PortalError, readProfile, readVerification, removeOwnedCar, updateOwnedCar } from "@/lib/server/portal";
+import {
+  PortalError,
+  addSourcePhotos,
+  processCarPhotos,
+  readProfile,
+  readVerification,
+  removeOwnedCar,
+  removeSourcePhoto,
+  updateOwnedCar,
+} from "@/lib/server/portal";
 
 export const dynamic = "force-dynamic";
 
@@ -30,6 +39,21 @@ async function handle(request: Request, path: string[]) {
     const profile = await updateOwnedCar(viewer, path[1], body ?? {});
     const car = profile.cars.find((item) => item.id === path[1]);
     return NextResponse.json(car ?? profile);
+  }
+  if (path[0] === "cars" && path[2] === "sources" && path.length === 3 && request.method === "POST") {
+    return NextResponse.json(await addSourcePhotos(viewer, path[1], await request.formData()));
+  }
+  if (path[0] === "cars" && path[2] === "sources" && path.length === 4 && request.method === "DELETE") {
+    return NextResponse.json(await removeSourcePhoto(viewer, path[1], path[3]));
+  }
+  if (
+    path[0] === "cars" &&
+    path.length === 3 &&
+    request.method === "POST" &&
+    (path[2] === "catalog-photos" || path[2] === "minimal-photos" || path[2] === "studio-photos")
+  ) {
+    const kind = path[2] === "catalog-photos" ? "catalog" : path[2] === "minimal-photos" ? "minimal" : "studio";
+    return NextResponse.json(await processCarPhotos(viewer, path[1], kind));
   }
   if (path[0] === "cars") {
     photoDisabled();
