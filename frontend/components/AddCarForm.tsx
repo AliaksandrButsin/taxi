@@ -12,7 +12,7 @@ import {
   type RegistrationDraft,
   type VehicleUse,
 } from "@/lib/registration";
-import { getSupabase } from "@/lib/supabase";
+import { accessToken as sessionAccessToken, watchSession } from "@/lib/supabase";
 import { Button } from "@/components/ui/Button";
 
 const MAX_BYTES = 5 * 1024 * 1024;
@@ -110,29 +110,12 @@ export default function AddCarForm() {
   useEffect(() => {
     let ignore = false;
     let unsubscribe = () => {};
-    void getSupabase().then((client) => {
+    unsubscribe = watchSession((session) => {
       if (ignore) {
         return;
       }
-      if (!client) {
-        setSignedIn(false);
-        setReady(true);
-        return;
-      }
-      void client.auth.getSession().then(({ data }) => {
-        if (!ignore) {
-          setSignedIn(Boolean(data.session));
-          setReady(true);
-        }
-      });
-      const { data } = client.auth.onAuthStateChange((_event, session) => {
-        if (ignore) {
-          return;
-        }
-        setSignedIn(Boolean(session));
-        setReady(true);
-      });
-      unsubscribe = () => data.subscription.unsubscribe();
+      setSignedIn(Boolean(session));
+      setReady(true);
     });
     return () => {
       ignore = true;
@@ -161,12 +144,7 @@ export default function AddCarForm() {
   }
 
   async function accessToken(): Promise<string | null> {
-    const client = await getSupabase();
-    if (!client) {
-      return null;
-    }
-    const { data } = await client.auth.getSession();
-    return data.session?.access_token ?? null;
+    return sessionAccessToken();
   }
 
   const fileKey = items.map((item) => item.id).join(",");

@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { FormEvent, useEffect, useState } from "react";
-import { getSupabase, signInExistingAccount } from "@/lib/supabase";
+import { signInExistingAccount, signUpAccount } from "@/lib/supabase";
 import { Button } from "@/components/ui/Button";
 import { decodePesel, normalizeNip, peselHint } from "@/lib/pesel";
 import { formatVatDate } from "@/lib/profile-api";
@@ -135,19 +135,13 @@ export default function AuthForm({ mode }: { mode: "login" | "register" }) {
       window.location.assign(dest);
       return;
     }
-    const client = await getSupabase();
-    if (!client) {
+    const result = await signUpAccount(email, password);
+    if (!result.ok) {
       setPending(false);
-      setError("Вход пока не подключён.");
+      setError(result.error);
       return;
     }
-    const result = await client.auth.signUp({ email, password });
-    if (result.error) {
-      setPending(false);
-      setError(result.error.message);
-      return;
-    }
-    const token = result.data.session?.access_token ?? null;
+    const token = result.accessToken;
     let createdProfile = false;
     try {
       if (!isLogin && token) {

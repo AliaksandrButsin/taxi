@@ -46,7 +46,17 @@ try {
 } catch (error) {
   const code = error && typeof error === "object" && "code" in error ? String(error.code) : "error";
   // A rejected database login must not stop the site build. Queries still use the same secret at runtime.
-  if (code === "28P01" || code === "28000" || code.startsWith("EN") || code === "ETIMEDOUT" || code === "ECONNREFUSED") {
+  if (
+    code === "28P01" ||
+    code === "28000" ||
+    code.startsWith("EN") ||
+    code === "ETIMEDOUT" ||
+    code === "ECONNREFUSED" ||
+    code === "SELF_SIGNED_CERT_IN_CHAIN" ||
+    code === "UNABLE_TO_VERIFY_LEAF_SIGNATURE" ||
+    code === "DEPTH_ZERO_SELF_SIGNED_CERT" ||
+    code === "CERT_HAS_EXPIRED"
+  ) {
     console.log(`migrate: skipped (${code})`);
     process.exitCode = 0;
   } else {

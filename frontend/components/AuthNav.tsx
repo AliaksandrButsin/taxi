@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { getSupabase } from "@/lib/supabase";
+import { signOut, watchSession } from "@/lib/supabase";
 
 export default function AuthNav() {
   const [ready, setReady] = useState(false);
@@ -11,29 +11,12 @@ export default function AuthNav() {
   useEffect(() => {
     let ignore = false;
     let unsubscribe = () => {};
-    void getSupabase().then((client) => {
+    unsubscribe = watchSession((session) => {
       if (ignore) {
         return;
       }
-      if (!client) {
-        setSignedIn(false);
-        setReady(true);
-        return;
-      }
-      void client.auth.getSession().then(({ data }) => {
-        if (!ignore) {
-          setSignedIn(Boolean(data.session));
-          setReady(true);
-        }
-      });
-      const { data } = client.auth.onAuthStateChange((_event, session) => {
-        if (ignore) {
-          return;
-        }
-        setSignedIn(Boolean(session));
-        setReady(true);
-      });
-      unsubscribe = () => data.subscription.unsubscribe();
+      setSignedIn(Boolean(session));
+      setReady(true);
     });
     return () => {
       ignore = true;
@@ -62,11 +45,9 @@ export default function AuthNav() {
         type="button"
         className="hover:underline"
         onClick={() => {
-          void getSupabase()
-            .then((client) => client?.auth.signOut())
-            .finally(() => {
-              window.location.assign("/");
-            });
+          void signOut().finally(() => {
+            window.location.assign("/");
+          });
         }}
       >
         Выйти

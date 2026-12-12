@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { authStorageKey, isJwt, sessionFromGrant, supabaseAuthHeaders, type StoredSession } from "./auth-session.ts";
+import { clientSession } from "./server/supabase-auth.ts";
 
 function memoryStorage() {
   const store = new Map<string, string>();
@@ -22,6 +23,20 @@ function jwt(payload: Record<string, unknown>): string {
 }
 
 const projectUrl = "https://exampleproject.supabase.co";
+
+test("a client session does not include the anon key", () => {
+  const session = sessionFromGrant({
+    access_token: jwt({ sub: "user-1" }),
+    refresh_token: "refresh-token",
+    expires_in: 3600,
+    user: { id: "user-1", email: "wexxx@me.com" },
+  });
+  assert.ok(session);
+  const body = clientSession(session);
+  const keys = Object.keys(body);
+  assert.deepEqual(keys, ["access_token", "refresh_token", "expires_in", "expires_at", "token_type", "user"]);
+  assert.equal(JSON.stringify(body).includes("anonKey"), false);
+});
 
 test("publishable key is not sent as a bearer token", () => {
   const headers = supabaseAuthHeaders("sb_publishable_example");
