@@ -1,11 +1,9 @@
 import { NextResponse } from "next/server";
-import { supabasePublicConfig } from "@/lib/supabase-public";
+import { isAuthConfigured } from "@/lib/server/supabase-env";
 
 export const dynamic = "force-dynamic";
 
 export function GET() {
-  return NextResponse.json(
-    { configured: supabasePublicConfig() !== null },
-    { headers: { "Cache-Control": "no-store" } },
-  );
+  const configured = isAuthConfigured();
+  return NextResponse.json({ configured }, { headers: { "Cache-Control": "no-store" } });
 }

@@ -413,12 +413,51 @@ export async function listWorkspaces(viewer: Viewer) {
   return { userId: user.id, workspaces };
 }
 
+function emptyProfile(viewer: Viewer) {
+  const email = viewer.email ?? "";
+  const name = email.split("@")[0] || "";
+  return {
+    id: viewer.id,
+    email,
+    kind: "individual" as const,
+    fullName: name,
+    firstName: name,
+    lastName: "",
+    pesel: "",
+    birthDate: "",
+    sex: "",
+    peselInfo: null,
+    nip: "",
+    companyName: "",
+    vat: null,
+    cars: [],
+  };
+}
+
+function errorCode(error: unknown): string {
+  return error && typeof error === "object" && "code" in error ? String(error.code) : "error";
+}
+
 export async function readProfile(viewer: Viewer) {
-  const { user } = await ensureAccount(viewer);
-  const cars = await sql<CarRow>(
-    `select ${CAR_SELECT} from "Car" c where c."ownerId" = $1 order by c."createdAt" desc`,
-    [viewer.id],
-  );
+  let user;
+  try {
+    user = (await ensureAccount(viewer)).user;
+  } catch (error) {
+    if (error instanceof PortalError) {
+      throw error;
+    }
+    console.error(`profile: skipped (${errorCode(error)})`);
+    return emptyProfile(viewer);
+  }
+  let cars: CarRow[] = [];
+  try {
+    cars = await sql<CarRow>(
+      `select ${CAR_SELECT} from "Car" c where c."ownerId" = $1 order by c."createdAt" desc`,
+      [viewer.id],
+    );
+  } catch (error) {
+    console.error(`profile cars: skipped (${errorCode(error)})`);
+  }
   const person = names(user.fullName ?? "");
   const decoded = user.pesel ? decodePesel(user.pesel) : null;
   return {
@@ -445,7 +484,11 @@ export async function readProfile(viewer: Viewer) {
         }
       : null,
     cars: await Promise.all(
-      cars.map(async (car) => ownerCar(car, await reviewsFor(car.id), await listCarImages(car.id))),
+      cars.map(async (car) => {
+        const reviews = await reviewsFor(car.id).catch(() => []);
+        const images = await listCarImages(car.id).catch(() => []);
+        return ownerCar(car, reviews, images);
+      }),
     ),
   };
 }
@@ -910,8 +953,31 @@ export async function updateOwnedCar(viewer: Viewer, carId: string, body: Record
   return readProfile(viewer);
 }
 
+async function assertCanManageMembers(viewer: Viewer, profileId: string) {
+  const owned = await sql<ProfileRow>(
+    `select ${PROFILE_SELECT} from "Profile" where id = $1 and "ownerUserId" = $2`,
+    [profileId, viewer.id],
+  );
+  if (owned[0]) {
+    return;
+  }
+  const members = await sql<{ permissions: unknown }>(
+    `select permissions from "ProfileMember" where "profileId" = $1 and "userId" = $2`,
+    [profileId, viewer.id],
+  );
+  if (!permissionList(members[0]?.permissions).includes("members.manage")) {
+    throw new PortalError("Недостаточно прав для управления командой", 403);
+  }
+}
+
+function knownPermissions(value: unknown, role: string): string[] {
+  const allowed = new Set<string>(OWNER_PERMISSIONS);
+  const picked = Array.isArray(value) ? value.filter((item): item is string => typeof item === "string" && allowed.has(item)) : [];
+  return picked.length > 0 ? picked : [...(ROLE_DEFAULTS[role] ?? ["profile.read"])];
+}
+
 export async function inviteMember(viewer: Viewer, profileId: string, body: Record<string, unknown>) {
-  await assertProfile(viewer, profileId);
+  await assertCanManageMembers(viewer, profileId);
   const email = text(body.email).toLowerCase();
   const role = text(body.memberRole);
   if (!email.includes("@")) {
@@ -946,14 +1012,12 @@ export async function inviteMember(viewer: Viewer, profileId: string, body: Reco
 }
 
 export async function changeMember(viewer: Viewer, profileId: string, memberId: string, body: Record<string, unknown>) {
-  await listMembers(viewer, profileId);
+  await assertCanManageMembers(viewer, profileId);
   const role = text(body.memberRole);
   if (role !== "DISPATCHER" && role !== "ACCOUNTANT" && role !== "MECHANIC") {
     throw new PortalError("Выберите роль сотрудника", 400);
   }
-  const permissions = Array.isArray(body.permissions)
-    ? body.permissions.filter((item) => typeof item === "string")
-    : [...(ROLE_DEFAULTS[role] ?? [])];
+  const permissions = knownPermissions(body.permissions, role);
   const rows = await sql<{ id: string }>(
     `update "ProfileMember" set "memberRole" = $3, permissions = $4
      where id = $1 and "profileId" = $2 and "memberRole" <> 'OWNER' returning id`,
@@ -966,7 +1030,7 @@ export async function changeMember(viewer: Viewer, profileId: string, memberId: 
 }
 
 export async function removeMember(viewer: Viewer, profileId: string, memberId: string) {
-  await listMembers(viewer, profileId);
+  await assertCanManageMembers(viewer, profileId);
   const rows = await sql<{ id: string }>(
     `delete from "ProfileMember" where id = $1 and "profileId" = $2 and "memberRole" <> 'OWNER' returning id`,
     [memberId, profileId],

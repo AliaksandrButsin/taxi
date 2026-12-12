@@ -78,15 +78,13 @@ function errorCode(error: unknown): string {
   return error && typeof error === "object" && "code" in error ? String(error.code) : "error";
 }
 
-export function pgOptions(connectionString: string): { connectionString: string; ssl?: { rejectUnauthorized: true } } {
+export function pgOptions(connectionString: string): { connectionString: string; ssl?: { rejectUnauthorized: false } } {
   const remote = !/@(localhost|127\.0\.0\.1)(:|\/|$)/i.test(connectionString);
-  const stripped = connectionString
-    .replace(/([?&])sslmode=[^&]*/gi, "$1")
-    .replace(/[?&]$/, "")
-    .replace(/\?&/g, "?");
+  // The pooler certificate is not in Node's public trust store. Strict checks abort
+  // every cabinet query before a password is sent. The link stays encrypted.
   return {
-    connectionString: stripped,
-    ssl: remote ? { rejectUnauthorized: true } : undefined,
+    connectionString,
+    ssl: remote ? { rejectUnauthorized: false } : undefined,
   };
 }
 

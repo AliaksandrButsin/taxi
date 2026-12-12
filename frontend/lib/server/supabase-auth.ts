@@ -1,9 +1,9 @@
 import { sessionFromGrant, supabaseAuthHeaders, type StoredSession } from "@/lib/auth-session";
 import { PortalError } from "@/lib/server/errors";
-import { supabasePublicConfig } from "@/lib/supabase-public";
+import { supabaseServerConfig } from "@/lib/server/supabase-env";
 
 function configOrThrow() {
-  const config = supabasePublicConfig();
+  const config = supabaseServerConfig();
   if (!config) {
     throw new PortalError("Вход пока не подключён.", 503);
   }
@@ -107,7 +107,7 @@ export async function signUpGrant(
 }
 
 export async function logoutGrant(accessToken: string): Promise<void> {
-  const config = supabasePublicConfig();
+  const config = supabaseServerConfig();
   if (!config || !accessToken) {
     return;
   }
