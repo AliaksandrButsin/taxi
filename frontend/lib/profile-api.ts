@@ -1,6 +1,4 @@
-const API_BASE = (
-  process.env.NEXT_PUBLIC_CARS_API_BASE ?? "http://127.0.0.1:4000"
-).replace(/\/$/, "");
+import { carsApiUrl } from "@/lib/api-base";
 
 export type ProfileReview = {
   id: string;
@@ -118,7 +116,7 @@ export type VatLookup =
 
 async function api(token: string, path: string, init: RequestInit = {}): Promise<Response> {
   try {
-    return await fetch(`${API_BASE}${path}`, {
+    return await fetch(carsApiUrl(path), {
       ...init,
       headers: {
         Authorization: `Bearer ${token}`,
@@ -401,7 +399,7 @@ export async function deleteCarPhoto(
 }
 
 export function carPhotoPath(id: string, slot: string): string {
-  return `${API_BASE}/api/profile/cars/${encodeURIComponent(id)}/photos/${slot}`;
+  return carsApiUrl(`/api/profile/cars/${encodeURIComponent(id)}/photos/${slot}`);
 }
 
 export async function deleteAccount(token: string): Promise<void> {

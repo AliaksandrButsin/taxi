@@ -4,19 +4,22 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
-    "build": "next build",
+    "build": "next build && node scripts/migrate.mjs",
     "start": "next start",
     "lint": "next lint"
   },
   "dependencies": {
+    "@electric-sql/pglite": "^0.6.3",
     "@supabase/supabase-js": "2.49.4",
     "next": "13.5.11",
+    "pg": "^8.23.1",
     "qrcode": "^1.5.4",
     "react": "^18",
     "react-dom": "^18"
   },
   "devDependencies": {
     "@types/node": "^20",
+    "@types/pg": "^8.23.1",
     "@types/qrcode": "^1.5.5",
     "@types/react": "^18",
     "@types/react-dom": "^18",

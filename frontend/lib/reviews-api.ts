@@ -1,12 +1,12 @@
-export const REVIEW_ORIGIN = "http://localhost:3000";
+import { carsApiUrl } from "@/lib/api-base";
 
 export function reviewPageUrl(registrationNumber: string): string {
-  return `${REVIEW_ORIGIN}/review/${encodeURIComponent(registrationNumber)}`;
+  const path = `/review/${encodeURIComponent(registrationNumber)}`;
+  if (typeof window === "undefined") {
+    return path;
+  }
+  return `${window.location.origin}${path}`;
 }
-
-const API_BASE = (
-  process.env.NEXT_PUBLIC_CARS_API_BASE ?? "http://127.0.0.1:4000"
-).replace(/\/$/, "");
 
 export type PublicReview = {
   id: string;
@@ -39,7 +39,7 @@ export async function getReviewCar(registrationNumber: string): Promise<ReviewCa
   let response: Response;
   try {
     response = await fetch(
-      `${API_BASE}/api/reviews/${encodeURIComponent(registrationNumber)}`,
+      carsApiUrl(`/api/reviews/${encodeURIComponent(registrationNumber)}`),
     );
   } catch {
     throw new Error("Не удалось связаться с сервером автомобилей");
@@ -54,7 +54,7 @@ export async function leaveReview(
 ): Promise<PublicReview> {
   let response: Response;
   try {
-    response = await fetch(`${API_BASE}/api/reviews`, {
+    response = await fetch(carsApiUrl("/api/reviews"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ registrationNumber, rating, text }),

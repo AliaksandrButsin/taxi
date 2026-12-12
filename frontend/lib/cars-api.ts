@@ -1,12 +1,9 @@
+import { carsApiUrl } from "@/lib/api-base";
 import {
   completeDraft,
   isRegistrationDraft,
   type RegistrationDraft,
 } from "@/lib/registration";
-
-const CARS_API_BASE = (
-  process.env.NEXT_PUBLIC_CARS_API_BASE ?? "http://127.0.0.1:4000"
-).replace(/\/$/, "");
 
 export type CreatedCar = {
   id: string;
@@ -38,7 +35,7 @@ export async function createCar(token: string, form: FormData): Promise<CreatedC
 
 async function postForm(token: string, path: string, form: FormData): Promise<Response> {
   try {
-    return await fetch(`${CARS_API_BASE}${path}`, {
+    return await fetch(carsApiUrl(path), {
       method: "POST",
       headers: { Authorization: `Bearer ${token}` },
       body: form,
