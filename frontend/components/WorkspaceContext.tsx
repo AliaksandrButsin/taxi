@@ -1,7 +1,7 @@
 "use client";
 
 import { createContext, useContext, useEffect, useMemo, useState } from "react";
-import { getSupabase } from "@/lib/supabase";
+import { watchSession } from "@/lib/supabase";
 import { AuthRequired, fetchWorkspaces, type Workspace } from "@/lib/workspaces";
 
 type WorkspaceStatus = "loading" | "ready" | "error" | "anonymous";
@@ -75,25 +75,10 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       }
     }
     let unsubscribe = () => {};
-    void getSupabase().then((client) => {
-      if (ignore) {
-        return;
+    unsubscribe = watchSession((session) => {
+      if (!ignore) {
+        void load(session?.access_token ?? null);
       }
-      if (!client) {
-        void load(null);
-        return;
-      }
-      void client.auth.getSession().then(({ data }) => {
-        if (!ignore) {
-          void load(data.session?.access_token ?? null);
-        }
-      });
-      const { data } = client.auth.onAuthStateChange((_event, session) => {
-        if (!ignore) {
-          void load(session?.access_token ?? null);
-        }
-      });
-      unsubscribe = () => data.subscription.unsubscribe();
     });
     return () => {
       ignore = true;

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { getSupabase } from "@/lib/supabase";
+import { accessToken } from "@/lib/supabase";
 
 const PLACEHOLDER = "/catalog-placeholder.svg";
 
@@ -23,9 +23,8 @@ export function PrivatePhoto({
     }
     let cancelled = false;
     let objectUrl = "";
-    getSupabase()
-      .then(async (client) => {
-        const token = (await client?.auth.getSession())?.data.session?.access_token;
+    accessToken()
+      .then(async (token) => {
         if (!token) {
           return null;
         }
